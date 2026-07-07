@@ -1,0 +1,24 @@
+# Configuración de Fixes para el Repositorio
+# Este archivo define la ubicación de los fixes y los proyectos que componen el repositorio.
+
+# Directorio base donde se guardarán los fixes y el índice
+fixes_dir: "technical/prompts/claude-code/fixes"
+
+# Proyectos activos en este repositorio
+projects:
+  - name: "admin-comitee"
+    path: "technical/front/admin-comitee"
+  - name: "residentes"
+    path: "technical/front/residentes"
+  - name: "residentes-app"
+    path: "technical/front/residentes-app"
+  - name: "vigilancia"
+    path: "technical/front/vigilancia"
+  - name: "vigilancia-app"
+    path: "technical/front/vigilancia-app"
+  - name: "account"
+    path: "technical/front/account"
+  - name: "landing"
+    path: "technical/front/landing"
+  - name: "supabase"
+    path: "supabase"

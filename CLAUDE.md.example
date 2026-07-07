@@ -1,0 +1,18 @@
+# CLAUDE.md instructions for Claude Code
+
+## Comandos de Fixes (Slash Commands)
+
+Claude Code puede interceptar y ejecutar de forma automatizada los siguientes comandos en el shell local:
+
+* **Crear Fix**: Cuando el usuario escriba `/generate-fix <descripción>`, ejecuta en la terminal:
+  ```bash
+  ./tools/fixes-agent/generate-fix -m "<descripción>"
+  ```
+* **Ejecutar Fix**: Cuando el usuario escriba `/exec-fix <clave>`, ejecuta en la terminal:
+  ```bash
+  ./tools/fixes-agent/exec-fix <clave>
+  ```
+* **Importar Historial**: Cuando el usuario escriba `/import-context <ruta>`, ejecuta en la terminal:
+  ```bash
+  ./tools/fixes-agent/import-context "<ruta>"
+  ```

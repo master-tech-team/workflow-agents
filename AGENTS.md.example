@@ -1,0 +1,32 @@
+# Antigravity Workspace Rules for Fixes Agent
+
+These rules configure Gemini (Antigravity) to intercept slash commands related to the fixes-agent workflow.
+
+## Slash Commands Interception
+
+Whenever the user starts a prompt with a slash command prefix, you must execute the corresponding command using the `run_command` tool in the workspace root (`/Volumes/Extended/projects/Convive`).
+
+### 1. `/generate-fix`
+When the user types `/generate-fix <desc>` (or writes about generating a fix):
+* **Action**: Execute the command:
+  ```bash
+  ./tools/fixes-agent/generate-fix -m "<desc>"
+  ```
+  *(If the project name is known or implied, you can optionally pass it with `-p <project>`)*.
+* **Flow**: Run the command, wait for execution, and print the results returned by the generation script.
+
+### 2. `/exec-fix`
+When the user types `/exec-fix <key>` (or asks to execute a fix):
+* **Action**: Execute the command:
+  ```bash
+  ./tools/fixes-agent/exec-fix <key>
+  ```
+* **Flow**: Run the command in the shell. Note that the command runs interactively, so you will need to answer the confirmation prompts (`y/n`) in the shell or guide the user.
+
+### 3. `/import-context`
+When the user types `/import-context <path>`:
+* **Action**: Execute the command:
+  ```bash
+  ./tools/fixes-agent/import-context "<path>"
+  ```
+* **Flow**: Run the command and output the summary of imported fixes.

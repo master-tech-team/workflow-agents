@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Wrapper para ejecutar el generador de fixes
+DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+python3 "$DIR/generate-fix.py" "$@"
