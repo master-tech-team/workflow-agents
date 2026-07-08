@@ -2,15 +2,19 @@
 import os
 import sys
 import yaml
+import json
 import argparse
 import shutil
 import re
+import hashlib
+import secrets
 from pathlib import Path
+from datetime import datetime
 
 def load_config():
     """Carga la configuración desde fixes-config.yaml."""
     default_config = {
-        "fixes_dir": "fixes",
+        "fixes_dir": "prompts/ai/fixes",
         "projects": []
     }
     current = Path.cwd()
@@ -29,90 +33,107 @@ def load_config():
                 print(f"Advertencia: Error al leer configuración en {path}: {e}")
     return default_config
 
-def update_yaml_status_resolved(yaml_path):
-    """Actualiza el estado de un fix a Resuelto en su archivo YAML."""
-    try:
-        with open(yaml_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        
-        # Reemplazar status a Resuelto
-        updated_content = re.sub(
-            r"(status\s*:\s*)['\"]?\w+['\"]?",
-            r"\1Resuelto",
-            content,
-            count=1
-        )
-        
-        with open(yaml_path, "w", encoding="utf-8") as f:
-            f.write(updated_content)
-        return True
-    except Exception as e:
-        print(f"Error al actualizar estado en YAML {yaml_path.name}: {e}")
-        return False
+def detect_projects():
+    """Detecta automáticamente si el repositorio es monorepo y lista sus proyectos."""
+    cwd = Path.cwd()
+    projects = []
+    for sub in ["apps", "packages"]:
+        p = cwd / sub
+        if p.exists() and p.is_dir():
+            for child in p.iterdir():
+                if child.is_dir() and not child.name.startswith("."):
+                    projects.append({
+                        "name": f"{sub}-{child.name}",
+                        "path": str(child.relative_to(cwd))
+                    })
+    for sub in ["frontend", "backend", "api", "web", "mobile"]:
+        p = cwd / sub
+        if p.exists() and p.is_dir():
+            projects.append({"name": sub, "path": sub})
+    src = cwd / "src"
+    if src.exists() and src.is_dir() and not projects:
+        projects.append({"name": "src", "path": "src"})
+    if not projects:
+        projects.append({"name": "shared", "path": ""})
+    return projects
 
-def add_to_index_implemented(index_path, yaml_rel_path, title, purpose):
-    """Agrega una entrada para el fix importado en ## Implementados dentro de 00-indice.md."""
-    if not index_path.exists():
-        return False
-        
-    try:
-        with open(index_path, "r", encoding="utf-8") as f:
-            content = f.read()
+def slugify(text):
+    text = re.sub(r'[^a-zA-Z0-9\s-]', '', text).lower()
+    text = re.sub(r'[\s-]+', '-', text).strip('-')
+    words = text.split('-')
+    if len(words) > 5:
+        text = "-".join(words[:5])
+    return text or "legacy-fix"
+
+def parse_legacy_file(file_path):
+    """Parsea archivos legacy .yaml o .md para extraer metadata básica."""
+    title = file_path.stem
+    problem_desc = "Legacy fix imported."
+    status = "archived" # Por defecto asumimos implementado si viene de histórico legacy
+    project = "shared"
+    legacy_ref_id = file_path.stem
+
+    if file_path.suffix in [".yaml", ".yml"]:
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+                if data:
+                    title = data.get("title", title)
+                    meta = data.get("meta", {})
+                    problem_desc = meta.get("purpose", problem_desc)
+                    if isinstance(data.get("problem"), dict):
+                        problem_desc = data.get("problem", {}).get("description", problem_desc)
+                    
+                    status_raw = data.get("status", meta.get("status", "implemented")).lower()
+                    if status_raw in ["pendiente", "pending"]:
+                        status = "pending"
+                    else:
+                        status = "archived"
+
+                    affected = meta.get("affected_components", [])
+                    if affected:
+                        project = affected[0]
+                    elif "project" in data and isinstance(data["project"], dict):
+                        project = data["project"].get("key", project)
+                    legacy_ref_id = data.get("fix_id", meta.get("fix_id", legacy_ref_id))
+        except Exception:
+            pass
+    elif file_path.suffix == ".md":
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            title_match = re.search(r"(?m)^#\s+(.+)$", content)
+            if title_match:
+                title = title_match.group(1).strip()
             
-        filename = Path(yaml_rel_path).name
-        
-        # Si ya está registrado en el índice, no hacer nada o reportarlo
-        if filename in content:
-            # Si ya está, pero queremos asegurarnos de que esté como Implementado:
-            # (El comportamiento simple es no duplicar)
-            return True
-            
-        lines = content.splitlines()
-        
-        # Buscar ## Implementados
-        imp_idx = -1
-        for i, line in enumerate(lines):
-            if "## Implementados" in line:
-                imp_idx = i
-                break
-                
-        if imp_idx == -1:
-            lines.insert(2, "## Implementados\n")
-            imp_idx = 2
-            
-        # Preparar la nueva entrada
-        # Extraer ID del título o usar el nombre del archivo
-        fix_id_match = re.search(r"Fix\s+([\w.-]+)", title)
-        fix_id = fix_id_match.group(1) if fix_id_match else filename.split("-")[0]
-        
-        # Limpiar el título quitando "Fix X —"
-        display_title = title
-        if " — " in title:
-            display_title = title.split(" — ", 1)[1]
-        elif " - " in title:
-            display_title = title.split(" - ", 1)[1]
-            
-        # Armar la línea del índice
-        entry = f"- `{yaml_rel_path}` - v1.0. **Resuelto.** {display_title} — {purpose}"
-        
-        # Insertar debajo de ## Implementados
-        insert_pos = imp_idx + 1
-        while insert_pos < len(lines) and lines[insert_pos].strip() == "":
-            insert_pos += 1
-            
-        lines.insert(insert_pos, entry)
-        
-        with open(index_path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-            
-        return True
-    except Exception as e:
-        print(f"Error al registrar en el índice: {e}")
-        return False
+            # Intentar buscar estado
+            status_match = re.search(r"-\s*\*\*Estado:\*\*\s*`?([^`\n]+)`?", content)
+            if status_match:
+                status_raw = status_match.group(1).strip().lower()
+                if "pend" in status_raw:
+                    status = "pending"
+                else:
+                    status = "archived"
+
+            # Intentar buscar propósito / problema
+            purpose_match = re.search(r"## Contexto.*?\n(.*?)\n##", content, re.DOTALL | re.IGNORECASE)
+            if purpose_match:
+                problem_desc = purpose_match.group(1).strip()
+        except Exception:
+            pass
+
+    return {
+        "title": title,
+        "problem_desc": problem_desc,
+        "status": status,
+        "project": project,
+        "legacy_ref_id": legacy_ref_id
+    }
 
 def main():
-    parser = argparse.ArgumentParser(description="Importa un directorio de fixes de una versión pasada marcándolos como Implementados.")
-    parser.add_argument("past_fixes_dir", type=str, help="Ruta de la carpeta con los fixes aplicados de la versión anterior")
+    parser = argparse.ArgumentParser(description="Importa un directorio de fixes de una versión pasada convirtiéndolos al nuevo formato.")
+    parser.add_argument("past_fixes_dir", type=str, help="Ruta de la carpeta con los fixes antiguos")
     args = parser.parse_args()
 
     past_path = Path(args.past_fixes_dir)
@@ -121,83 +142,226 @@ def main():
         sys.exit(1)
 
     config = load_config()
-    fixes_dir = config.get("fixes_dir", "fixes")
+    fixes_dir = config.get("fixes_dir", "prompts/ai/fixes")
     projects_list = config.get("projects", [])
+    if not projects_list:
+        projects_list = detect_projects()
+        
     project_names = [p.get("name") if isinstance(p, dict) else p for p in projects_list]
     
     fixes_path = Path(fixes_dir)
-    index_path = fixes_path / "00-indice.md"
+    index_path = fixes_path / "00-index.yaml"
     
-    # Crear estructura si no existe
+    # Asegurar estructura base
     fixes_path.mkdir(parents=True, exist_ok=True)
     if not index_path.exists():
+        projects_dict = {}
+        for proj in projects_list:
+            name = proj.get("name") if isinstance(proj, dict) else proj
+            path = proj.get("path") if isinstance(proj, dict) else ""
+            projects_dict[name] = {
+                "description": f"Proyecto {name}",
+                "paths": [path] if path else []
+            }
+        
+        index_data = {
+            "index_version": "1.0",
+            "base_path": str(fixes_dir),
+            "last_updated": datetime.now().isoformat(timespec='seconds'),
+            "projects": projects_dict,
+            "fixes": []
+        }
         with open(index_path, "w", encoding="utf-8") as f:
-            f.write("# Indice de fixes para Claude Code\n\n## Implementados\n\n## P0\n\n## P1\n\n## P2\n\n## P3\n")
+            yaml.safe_dump(index_data, f, allow_unicode=True, sort_keys=False)
+    else:
+        with open(index_path, "r", encoding="utf-8") as f:
+            index_data = yaml.safe_load(f) or {"fixes": []}
 
     print(f"Escaneando carpeta de origen: {past_path}")
     yaml_files = list(past_path.glob("**/*.yaml")) + list(past_path.glob("**/*.yml"))
     md_files = list(past_path.glob("**/*.md"))
     
     # Excluir índices de origen
-    yaml_files = [f for f in yaml_files if f.name != "00-indice.md"]
-    md_files = [f for f in md_files if f.name != "00-indice.md"]
+    yaml_files = [f for f in yaml_files if f.name not in ["00-indice.md", "00-index.yaml", "00-index.yml"]]
+    md_files = [f for f in md_files if f.name not in ["00-indice.md", "00-index.yaml", "00-index.yml"]]
     
     all_files = yaml_files + md_files
     print(f"Se encontraron {len(all_files)} archivos de fix para importar.")
     
+    imported_details = []
     imported_count = 0
+    duplicates_count = 0
+    
+    # Para generar hashes y nombres únicos
+    now = datetime.now()
+    date_str = now.strftime("%Y%m%d")
+    time_str = now.strftime("%H%M")
+
     for file_path in all_files:
         print(f"\nProcesando: {file_path.name}...")
         
-        # Determinar a qué proyecto pertenece
-        project = "global"
-        title = file_path.stem
-        purpose = "Importado de versión pasada"
+        # Parsea el archivo antiguo
+        parsed = parse_legacy_file(file_path)
         
-        if file_path.suffix in [".yaml", ".yml"]:
-            try:
-                with open(file_path, "r", encoding="utf-8") as f:
-                    fix_data = yaml.safe_load(f)
-                    if fix_data:
-                        title = fix_data.get("title", title)
-                        meta = fix_data.get("meta", {})
-                        purpose = meta.get("purpose", purpose)
-                        affected = meta.get("affected_components", [])
-                        if affected:
-                            # Tomar el primer componente afectado
-                            comp = affected[0]
-                            if comp in project_names:
-                                project = comp
-            except Exception as e:
-                print(f"  Advertencia: No se pudo parsear metadata de {file_path.name}: {e}")
-
-        # Si el archivo original estaba en una subcarpeta que coincide con un proyecto, usar ese
-        parent_name = file_path.parent.name
-        if parent_name in project_names:
-            project = parent_name
-            
-        # Carpeta destino
-        dest_dir = fixes_path / project
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest_file_path = dest_dir / file_path.name
-        
-        # Copiar archivo
-        try:
-            shutil.copy2(file_path, dest_file_path)
-            print(f"  Copiado a: {dest_file_path.resolve().relative_to(Path.cwd().resolve())}")
-            
-            # Si es YAML, asegurar que su estado sea Resuelto
-            if dest_file_path.suffix in [".yaml", ".yml"]:
-                update_yaml_status_resolved(dest_file_path)
+        # Determinar proyecto
+        project = parsed["project"]
+        if project not in project_names:
+            # Buscar si el directorio padre coincide
+            parent_name = file_path.parent.name
+            if parent_name in project_names:
+                project = parent_name
+            else:
+                project = "shared"
                 
-            # Registrar en el índice
-            yaml_rel_path = dest_file_path.resolve().relative_to(fixes_path.resolve())
-            add_to_index_implemented(index_path, str(yaml_rel_path), title, purpose)
+        # Buscar duplicados en el índice actual
+        is_duplicate = False
+        for existing in index_data.get("fixes", []):
+            if existing.get("title") == parsed["title"] or existing.get("summary") == parsed["problem_desc"][:100]:
+                is_duplicate = True
+                break
+                
+        if is_duplicate:
+            print(f"  Advertencia: El fix '{parsed['title']}' parece ya estar registrado en el índice. Saltando...")
+            duplicates_count += 1
+            continue
+
+        # Generar hash y nombre
+        # Extraer hash existente del nombre si existe
+        existing_hash_match = re.search(r"\b([a-f0-9]{8})\b", file_path.name.lower())
+        if existing_hash_match:
+            new_hash = existing_hash_match.group(1)
+        else:
+            # Generar sha256
+            input_str = f"{project}:{parsed['title']}:{parsed['problem_desc']}:{file_path.name}"
+            new_hash = hashlib.sha256(input_str.encode("utf-8")).hexdigest()[:8]
+
+        slug = slugify(parsed["title"])
+        new_filename = f"FX-{date_str}-{time_str}-{new_hash}-{slug}.yaml"
+        
+        # Carpeta destino
+        dest_folder = fixes_path / project / parsed["status"]
+        dest_folder.mkdir(parents=True, exist_ok=True)
+        dest_file_path = dest_folder / new_filename
+
+        # Convertir y guardar en el nuevo formato YAML
+        yaml_content = {
+            "fix_id": f"FX-{date_str}-{time_str}-{new_hash}-{slug}",
+            "hash": new_hash,
+            "status": "pending" if parsed["status"] == "pending" else "implemented",
+            "project": {
+                "key": project,
+                "type": "unknown",
+                "framework": "unknown"
+            },
+            "title": parsed["title"],
+            "problem": {
+                "description": parsed["problem_desc"],
+                "symptoms": ["Importado de legacy"],
+                "expected_behavior": "Comportamiento esperado antes del error"
+            },
+            "resolved_question": {
+                "question": "¿Qué resolvimos en este fix?",
+                "answer": "Importado del fix legacy."
+            },
+            "context": {
+                "summary": "Importado",
+                "related_fixes": [],
+                "legacy_references": [
+                    {
+                        "old_id": parsed["legacy_ref_id"],
+                        "old_path": str(file_path.relative_to(past_path))
+                    }
+                ]
+            },
+            "scope": {
+                "affected_paths": [],
+                "allowed_changes": [],
+                "out_of_scope": []
+            },
+            "implementation": {
+                "strategy": ["Estrategia original"],
+                "steps": [f"Ver archivo original: {file_path.name}"]
+            },
+            "validation": {
+                "commands": [],
+                "manual_checks": [],
+                "acceptance_criteria": []
+            },
+            "implementation_record": {
+                "implemented_at": datetime.now().isoformat(timespec='seconds') if parsed["status"] == "archived" else None,
+                "implemented_by": "import-context",
+                "notes": "Importado del histórico legacy"
+            }
+        }
+
+        try:
+            with open(dest_file_path, "w", encoding="utf-8") as f:
+                yaml.safe_dump(yaml_content, f, allow_unicode=True, sort_keys=False)
+            
+            print(f"  Importado como: {dest_file_path.resolve().relative_to(Path.cwd().resolve())}")
+
+            # Registrar en index_data
+            if "fixes" not in index_data:
+                index_data["fixes"] = []
+                
+            index_data["fixes"].append({
+                "hash": new_hash,
+                "fix_id": f"FX-{date_str}-{time_str}-{new_hash}-{slug}",
+                "project_key": project,
+                "status": parsed["status"],
+                "title": parsed["title"],
+                "path": str(dest_file_path.resolve().relative_to(Path.cwd().resolve())),
+                "related_fixes": [],
+                "legacy_references": [
+                    {
+                        "old_id": parsed["legacy_ref_id"],
+                        "old_path": str(file_path.relative_to(past_path))
+                    }
+                ],
+                "summary": parsed["problem_desc"][:100],
+                "resolved": "Importado del histórico legacy."
+            })
+            
+            imported_details.append({
+                "old_path": str(file_path.relative_to(past_path)),
+                "new_path": str(dest_file_path.resolve().relative_to(Path.cwd().resolve())),
+                "fix_id": f"FX-{date_str}-{time_str}-{new_hash}-{slug}",
+                "status": parsed["status"]
+            })
+            
             imported_count += 1
         except Exception as e:
-            print(f"  Error al copiar/indexar {file_path.name}: {e}")
+            print(f"  Error al importar/guardar {file_path.name}: {e}")
 
-    print(f"\nImportación completada. Se importaron {imported_count} de {len(all_files)} fixes exitosamente.")
+    # Escribir índice actualizado
+    index_data["last_updated"] = datetime.now().isoformat(timespec='seconds')
+    with open(index_path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(index_data, f, allow_unicode=True, sort_keys=False)
+
+    # Crear el reporte de importación
+    report_hash = secrets.token_hex(4)
+    report_filename = f"import-report-{date_str}-{report_hash}.yaml"
+    report_path = fixes_path / report_filename
+    
+    report_data = {
+        "import_date": datetime.now().isoformat(timespec='seconds'),
+        "source_directory": str(past_path.resolve()),
+        "total_files_detected": len(all_files),
+        "total_files_imported": imported_count,
+        "duplicates_found": duplicates_count,
+        "details": imported_details
+    }
+    
+    try:
+        with open(report_path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(report_data, f, allow_unicode=True, sort_keys=False)
+        print(f"\nReporte de importación generado en: {report_path.resolve().relative_to(Path.cwd().resolve())}")
+    except Exception as e:
+        print(f"\nError al escribir el reporte de importación: {e}")
+
+    print(f"\nImportación completada. Se importaron {imported_count} de {len(all_files)} fixes.")
+    if duplicates_count > 0:
+        print(f"Se omitieron {duplicates_count} duplicados.")
 
 if __name__ == "__main__":
     main()

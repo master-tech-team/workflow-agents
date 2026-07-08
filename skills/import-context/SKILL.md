@@ -1,11 +1,11 @@
 ---
 name: import-context
-description: "Importa un directorio de fixes de una versión pasada marcándolos como Implementados."
+description: "Importa un directorio de fixes de una versión pasada convirtiéndolos al nuevo formato."
 ---
 
 # Importar Contexto de Fixes
 
-Este comando escanea un directorio de origen con fixes antiguos, los copia a las carpetas del proyecto activo y los registra bajo la sección '## Implementados' en el índice `00-indice.md` para evitar repetir soluciones de versiones previas.
+Este comando escanea un directorio con fixes antiguos, los migra al nuevo formato hash-fecha-slug, los clasifica en las carpetas de estado (`pending/`, `implemented/` o `archived/`), los indexa en `00-index.yaml` y genera un reporte detallado en `import-report-*.yaml`.
 
 ## Ejecución
 
@@ -13,4 +13,4 @@ Cuando el usuario escribe `/import-context <ruta_directorio>`, debes ejecutar:
 ```bash
 ./tools/fixes-agent/import-context "<ruta_directorio>"
 ```
-y resumir la cantidad de fixes importados con éxito.
+y resumir los fixes importados y reportados con éxito.

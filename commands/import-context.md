@@ -1,5 +1,5 @@
 ---
-description: Importa fixes de una version anterior marcandolos como Implementados
+description: Importa fixes de una versión anterior convirtiéndolos a la nueva nomenclatura
 argument-hint: "<ruta al directorio de fixes anteriores>"
 ---
 
@@ -17,9 +17,4 @@ Ejecuta:
 ./tools/fixes-agent/import-context "$ARGUMENTS"
 ```
 
-Este script no usa ningún modelo ni SDK externo: escanea el directorio indicado, copia los fixes a las carpetas del proyecto activo dentro de `fixes_dir` y los registra bajo `## Implementados` en `00-indice.md` para evitar repetir soluciones de versiones previas.
-
-Salida esperada para el usuario:
-
-- cantidad de fixes importados con éxito;
-- resumen de cualquier advertencia o conflicto reportado por el script.
+Este script escanea el directorio indicado, convierte los fixes heredados (incluyendo números y formatos Markdown/YAML legados) al nuevo formato con hash y nomenclatura `FX-YYYYMMDD-HHmm-hash8-slug.yaml`, los clasifica en las carpetas de estado (`pending/`, `implemented/` o `archived/`), los registra en `00-index.yaml` y genera un reporte detallado en `prompts/ai/fixes/import-report-YYYYMMDD-hash.yaml`.
