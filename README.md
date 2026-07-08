@@ -52,6 +52,14 @@ Las herramientas están diseñadas para interactuar con la siguiente estructura 
        path: "src/backend"
    ```
 
+4. **Autocompletado de Slash Commands en Gemini (Opcional)**:
+   Para registrar los comandos personalizados (`/generate-fix`, `/exec-fix`, `/import-context`) en el menú autocompletable del chat de Gemini, copia la carpeta de skills al directorio de agentes:
+   ```bash
+   mkdir -p .agents
+   cp -r tools/fixes-agent/skills .agents/
+   ```
+
+
 ---
 
 ## Comandos Disponibles
