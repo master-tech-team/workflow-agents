@@ -1,32 +1,72 @@
-# Antigravity Workspace Rules for Fixes Agent
+# Antigravity Workspace Rules for fixes-agent
 
-These rules configure Gemini (Antigravity) to intercept slash commands related to the fixes-agent workflow.
+These rules configure Gemini (Antigravity) to intercept the slash commands of
+the fixes-agent workflow (see `tools/fixes-agent/README.md`, or wherever you
+installed this tool, for the full reference).
+
+## Engine model — read this first
+
+By default these tools run in the **`native` engine**: the scripts do NOT
+call Gemini, Claude, or any external model themselves. They do the mechanical
+work only — versioning, index bookkeeping, `can_modify`/`cannot_modify`
+validation — and print a brief. **You** (the agent handling this chat) must
+read that brief and do the actual drafting/implementation yourself, using
+your own tools. This keeps the workflow usable from any agent, not just
+Gemini.
+
+An optional `--engine gemini` flag exists for unattended execution (no
+conversational agent driving the session) via the Antigravity SDK; it
+requires `pip3 install google-antigravity` and `GEMINI_API_KEY`. Only use it
+if the user explicitly asks for it.
 
 ## Slash Commands Interception
 
-Whenever the user starts a prompt with a slash command prefix, you must execute the corresponding command using the `run_command` tool in the workspace root (`/Volumes/Extended/projects/Convive`).
+Whenever the user starts a prompt with a slash command prefix below, execute
+the corresponding command with the `run_command` tool at the project's root
+directory.
 
 ### 1. `/generate-fix`
-When the user types `/generate-fix <desc>` (or writes about generating a fix):
-* **Action**: Execute the command:
+When the user types `/generate-fix <desc>` (or asks to generate a fix):
+* **Action**: Execute (default `native` engine — no external model call):
   ```bash
   ./tools/fixes-agent/generate-fix -m "<desc>"
   ```
-  *(If the project name is known or implied, you can optionally pass it with `-p <project>`)*.
-* **Flow**: Run the command, wait for execution, and print the results returned by the generation script.
+  *(If the project name is known or implied, optionally pass it with `-p <project>`)*.
+* **Flow**: The script prints a brief — existing fixes, current index content,
+  a proposed hash, and the required YAML schema. It does NOT write the fix
+  file itself. You must analyze whether this relates to an existing fix (to
+  version it as a sub-fix) or needs a new key, write the resulting YAML file
+  in the right project subfolder, and update `00-indice.md` yourself.
+* Only add `--engine gemini` if the user explicitly asks to delegate the
+  drafting to an autonomous Gemini/Antigravity agent (requires `GEMINI_API_KEY`).
 
 ### 2. `/exec-fix`
-When the user types `/exec-fix <key>` (or asks to execute a fix):
-* **Action**: Execute the command:
+When the user types `/exec-fix <key>` (or asks to execute/implement a fix):
+* **Action**: Execute (default `native` engine — no external model call):
   ```bash
   ./tools/fixes-agent/exec-fix <key>
   ```
-* **Flow**: Run the command in the shell. Note that the command runs interactively, so you will need to answer the confirmation prompts (`y/n`) in the shell or guide the user.
+* **Flow**: The script prints an implementation brief (context, mechanical
+  steps, verification plan, `can_modify`/`cannot_modify`) — it does NOT
+  implement anything itself. You must implement the fix directly with your
+  own file/shell tools, respecting the file restrictions, then verify it.
+* Supports both `.yaml`/`.yml` fixes (this tool's native format) and legacy
+  `.md` fixes (best-effort parser), useful if the project already documented
+  fixes in Markdown before adopting this tool.
+* Once done, mark the result (no model call involved):
+  ```bash
+  ./tools/fixes-agent/exec-fix <key> --mark-resolved   # or --mark-failed
+  ```
+* Only add `--engine gemini` if the user explicitly asks to delegate
+  implementation to an autonomous Gemini/Antigravity agent (requires
+  `GEMINI_API_KEY`); that mode runs interactively and asks for `y/n`
+  confirmations.
 
 ### 3. `/import-context`
 When the user types `/import-context <path>`:
-* **Action**: Execute the command:
+* **Action**: Execute:
   ```bash
   ./tools/fixes-agent/import-context "<path>"
   ```
-* **Flow**: Run the command and output the summary of imported fixes.
+* **Flow**: Run the command and report the summary of imported fixes. This
+  script never calls any model — it only copies files and updates the index.

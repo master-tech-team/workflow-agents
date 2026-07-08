@@ -1,24 +1,21 @@
-# Configuración de Fixes para el Repositorio
-# Este archivo define la ubicación de los fixes y los proyectos que componen el repositorio.
+# Configuración de fixes-agent.
+# Copia este archivo como `fixes-config.yaml` en la raíz de TU proyecto y
+# ajusta los valores. `fixes-config.yaml` es local a cada proyecto — no
+# pertenece a este repo (fixes-agent es la herramienta, no la configuración).
 
-# Directorio base donde se guardarán los fixes y el índice
-fixes_dir: "technical/prompts/claude-code/fixes"
+# Directorio donde se guardan los fixes y el índice 00-indice.md.
+# Puede ser una carpeta nueva ("fixes") o una ya existente en tu convención
+# de documentación (ej. "docs/fixes", "source/prompts/claude-code/fixes").
+fixes_dir: "fixes"
 
-# Proyectos activos en este repositorio
+# Proyectos o componentes activos en tu repositorio. Cada "name" se usa
+# como subcarpeta dentro de fixes_dir y como valor de -p/--project.
+# En un monorepo, agrega una entrada por app/paquete; en un repo simple,
+# basta con una o dos entradas (o solo "global").
 projects:
-  - name: "admin-comitee"
-    path: "technical/front/admin-comitee"
-  - name: "residentes"
-    path: "technical/front/residentes"
-  - name: "residentes-app"
-    path: "technical/front/residentes-app"
-  - name: "vigilancia"
-    path: "technical/front/vigilancia"
-  - name: "vigilancia-app"
-    path: "technical/front/vigilancia-app"
-  - name: "account"
-    path: "technical/front/account"
-  - name: "landing"
-    path: "technical/front/landing"
-  - name: "supabase"
-    path: "supabase"
+  - name: "frontend"
+    path: "src/frontend"
+  - name: "backend"
+    path: "src/backend"
+  - name: "shared"
+    path: "src/shared"

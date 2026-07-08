@@ -1,18 +1,60 @@
 # CLAUDE.md instructions for Claude Code
 
-## Comandos de Fixes (Slash Commands)
+## Fixes Slash Commands (fixes-agent)
 
-Claude Code puede interceptar y ejecutar de forma automatizada los siguientes comandos en el shell local:
+This project uses `fixes-agent` (see `tools/fixes-agent/README.md`) to create
+and execute technical fixes. Wire it into Claude Code with either option
+below — Option A is recommended since it registers real slash commands
+instead of relying on free-text instructions.
 
-* **Crear Fix**: Cuando el usuario escriba `/generate-fix <descripción>`, ejecuta en la terminal:
+### Option A — Native Claude Code slash commands (recommended)
+
+Copy the command definitions once, from the repo root:
+
+```bash
+mkdir -p .claude/commands
+cp -r tools/fixes-agent/commands/* .claude/commands/
+```
+
+This registers `/generate-fix`, `/exec-fix`, and `/import-context` directly
+in Claude Code's command menu. You can delete this section from CLAUDE.md
+once Option A is in place — it's redundant with the copied commands.
+
+### Option B — CLAUDE.md interception (no files to copy)
+
+Keep this block in `CLAUDE.md` so Claude Code intercepts the slash commands
+manually and runs the underlying scripts itself:
+
+* **Create Fix**: `/generate-fix <descripción>` → run:
   ```bash
   ./tools/fixes-agent/generate-fix -m "<descripción>"
   ```
-* **Ejecutar Fix**: Cuando el usuario escriba `/exec-fix <clave>`, ejecuta en la terminal:
+* **Execute Fix**: `/exec-fix <clave>` → run:
   ```bash
   ./tools/fixes-agent/exec-fix <clave>
   ```
-* **Importar Historial**: Cuando el usuario escriba `/import-context <ruta>`, ejecuta en la terminal:
+* **Import History**: `/import-context <ruta>` → run:
   ```bash
   ./tools/fixes-agent/import-context "<ruta>"
   ```
+
+### Engine model
+
+By default (`native` engine) these commands do **not** call Gemini or any
+other external model: they do the mechanical work (versioning, index
+bookkeeping, `can_modify`/`cannot_modify` validation) and print a brief.
+**Claude Code itself** must read that brief and draft/implement the fix with
+its own tools (Read/Edit/Bash), then mark the result without invoking any
+model:
+
+```bash
+./tools/fixes-agent/exec-fix <clave> --mark-resolved   # or --mark-failed
+```
+
+`exec-fix` supports both `.yaml`/`.yml` fixes and legacy `.md` fixes
+(best-effort parser), useful if this project already documented fixes in
+Markdown before adopting this tool.
+
+Only add `--engine gemini` to `generate-fix`/`exec-fix` if the user
+explicitly asks to delegate the drafting/implementation to an autonomous
+Gemini/Antigravity agent (requires `GEMINI_API_KEY`, not always available).
