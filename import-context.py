@@ -205,26 +205,12 @@ def main():
         
         # Determinar proyecto
         project = parsed["project"]
-        if project not in project_names:
-            # Buscar si el directorio padre coincide
-            parent_name = file_path.parent.name
-            if parent_name in project_names:
-                project = parent_name
-            else:
-                project = "shared"
+        parent_name = file_path.parent.name
+        if parent_name in project_names:
+            project = parent_name
+        elif project not in project_names:
+            project = "shared"
                 
-        # Buscar duplicados en el índice actual
-        is_duplicate = False
-        for existing in index_data.get("fixes", []):
-            if existing.get("title") == parsed["title"] or existing.get("summary") == parsed["problem_desc"][:100]:
-                is_duplicate = True
-                break
-                
-        if is_duplicate:
-            print(f"  Advertencia: El fix '{parsed['title']}' parece ya estar registrado en el índice. Saltando...")
-            duplicates_count += 1
-            continue
-
         # Generar hash y nombre
         # Extraer hash existente del nombre si existe
         existing_hash_match = re.search(r"\b([a-f0-9]{8})\b", file_path.name.lower())
@@ -236,6 +222,29 @@ def main():
             new_hash = hashlib.sha256(input_str.encode("utf-8")).hexdigest()[:8]
 
         slug = slugify(parsed["title"])
+        new_fix_id = f"FX-{date_str}-{time_str}-{new_hash}-{slug}"
+
+        # Buscar duplicados en el índice actual
+        is_duplicate = False
+        for existing in index_data.get("fixes", []):
+            if existing.get("hash") == new_hash or existing.get("fix_id") == new_fix_id:
+                is_duplicate = True
+                break
+            if existing.get("title") == parsed["title"]:
+                is_duplicate = True
+                break
+            for ref in existing.get("legacy_references", []):
+                if ref.get("old_id") == parsed["legacy_ref_id"]:
+                    is_duplicate = True
+                    break
+            if is_duplicate:
+                break
+                
+        if is_duplicate:
+            print(f"  Advertencia: El fix '{parsed['title']}' ya está registrado. Saltando...")
+            duplicates_count += 1
+            continue
+
         new_filename = f"FX-{date_str}-{time_str}-{new_hash}-{slug}.yaml"
         
         # Carpeta destino
@@ -362,6 +371,20 @@ def main():
     print(f"\nImportación completada. Se importaron {imported_count} de {len(all_files)} fixes.")
     if duplicates_count > 0:
         print(f"Se omitieron {duplicates_count} duplicados.")
+
+    # Eliminar la carpeta origen para evitar duplicados
+    if past_path.exists() and past_path.is_dir():
+        if past_path.resolve() == fixes_path.resolve():
+            print("\nLa carpeta origen es la misma que la carpeta de destino. No se eliminará la carpeta origen por seguridad.")
+        elif fixes_path.resolve() in past_path.resolve().parents or past_path.resolve() in fixes_path.resolve().parents:
+            print("\nLa carpeta de destino está dentro de la carpeta origen o viceversa. No se eliminará la carpeta origen por seguridad.")
+        else:
+            print(f"\nEliminando carpeta origen '{past_path}' para evitar duplicados...")
+            try:
+                shutil.rmtree(past_path)
+                print("Carpeta origen eliminada con éxito.")
+            except Exception as e:
+                print(f"Advertencia: No se pudo eliminar la carpeta origen: {e}")
 
 if __name__ == "__main__":
     main()
