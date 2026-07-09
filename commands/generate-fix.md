@@ -1,6 +1,6 @@
 ---
-description: Analiza el índice de fixes y prepara el brief YAML; el agente redacta el fix
-argument-hint: "[-p proyecto] <descripción del problema>"
+description: Analiza un bug/refactor, identifica el scope/proyecto, crea el borrador del fix (formato original YAML) bajo .ia/results/fixes/<proyecto>/pending/ e indexa en 00-indice.md
+argument-hint: "<descripción del problema>"
 ---
 
 # /generate-fix
@@ -11,15 +11,10 @@ Descripción recibida:
 $ARGUMENTS
 ```
 
-Ejecuta (motor `native`, sin IA embebida por defecto):
+Esta herramienta está configurada para ejecutarse a través de un prompt compartido centralizado en el proyecto.
 
-```bash
-./tools/fixes-agent/generate-fix -m "$ARGUMENTS"
-```
+Para ejecutarla, debes leer y seguir estrictamente las instrucciones detalladas del prompt en formato YAML en la siguiente ruta:
+[.ia/shared/fixes/generate-fix-prompt.yaml](file:///.ia/shared/fixes/generate-fix-prompt.yaml)
 
-Agrega `-p <proyecto>` si el proyecto afectado es conocido; si no, deja que el script pregunte interactivamente.
-
-El script crea un archivo borrador YAML de fix en `prompts/ai/fixes/<proyecto>/pending/FX-YYYYMMDD-HHmm-hash8-slug.yaml` y añade una entrada básica a `00-index.yaml` en estado `pending`. Luego imprime un brief. Tú (el agente de IA) debes:
-
-- Completar la información detallada del fix en el archivo YAML borrador (pasos mecánicos, plan de verificación, archivos permitidos a modificar, etc.).
-- Responder claramente al usuario explicando qué resolverá este fix.
+Asegúrate de pasar los argumentos recibidos como inputs al prompt:
+- `issue_description`: "$ARGUMENTS"

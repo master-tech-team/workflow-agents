@@ -1,0 +1,59 @@
+name: import-context
+description: "Escanea un directorio legacy de fixes, los migra al nuevo formato hash-fecha-slug, los copia a la estructura de resultados, actualiza el índice y realiza la limpieza"
+inputs:
+  source_path:
+    type: string
+    description: "Ruta del directorio de origen que contiene los archivos de fixes antiguos a importar"
+    required: true
+  output_path:
+    type: string
+    description: "Ruta de salida para los fixes del proyecto. Por defecto: .ia/results/fixes"
+    required: false
+
+instructions: |
+  Sigue estos pasos detallados para importar e integrar el historial de fixes legados:
+
+  1. **Inicialización**:
+     - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/fixes`).
+     - Asegúrate de que exista la carpeta de resultados.
+     - Verifica que la ruta `source_path` provista sea válida y exista.
+
+  2. **Escanear Origen**:
+     - Lista todos los archivos con extensiones `.md`, `.yaml` y `.yml` dentro del directorio `source_path`.
+     - Si no se encuentra ningún archivo, informa al desarrollador.
+
+  3. **Migración de cada Fix**:
+     Para cada archivo encontrado:
+     - Lee el contenido completo del archivo.
+     - **Extracción Inteligente**: Extrae los campos clave usando tus capacidades de análisis:
+       - Título y Descripción del problema.
+       - Scope/Módulo del código afectado.
+       - Estado: Si el fix era "implementado", "resuelto" o "archived", cámbialo a `"implemented"`. Si era "pendiente" o "pending", cámbialo a `"pending"`.
+       - Historial de cambios, pasos mecánicos, archivos permitidos y validaciones.
+     - **Formateo**: Estructura la información usando el esquema original de YAML (con campos como `fix_id`, `hash`, `status`, `project`, `problem`, `resolved_question`, `scope`, `validation`, `implementation_record`).
+     - **Claves y Archivos**:
+       - Genera un hash aleatorio único de 8 caracteres hexadecimales.
+       - Construye el nuevo ID: `FX-YYYYMMDD-HHMM-<hash>-<slug>`.
+       - Determina la ruta del archivo destino basándote en su scope y estado:
+         - Pendientes: `.ia/results/fixes/<scope>/pending/<ID>.yaml`
+         - Implementados: `.ia/results/fixes/<scope>/implemented/<ID>.yaml`
+     - **Escribir archivo**: Crea las carpetas del scope si no existen, copia los archivos de plantilla si faltan, y guarda el archivo YAML generado.
+
+  4. **Actualización del Índice maestro**:
+     - Registra cada fix importado en la tabla de fixes del archivo `.ia/results/fixes/00-indice.md` con su estado correspondiente (`pending` o `implemented`).
+     - Agrega los nuevos scopes detectados a la tabla de scopes del índice.
+
+  5. **Reporte de Importación**:
+     - Crea un archivo de reporte en formato YAML:
+       `.ia/results/fixes/import-report-YYYYMMDD-HHMM.yaml`
+     - En el reporte, detalla:
+       - Fecha de la importación.
+       - Cantidad total de archivos procesados.
+       - Lista de correspondencia (Archivo original -> Archivo destino).
+       - Archivos omitidos o con errores.
+
+  6. **Limpieza del Origen**:
+     - Una vez verificado que todos los archivos se escribieron e indexaron correctamente, **elimina la carpeta original** `source_path` y todos sus archivos contenidos para evitar duplicados en el futuro.
+
+  7. **Respuesta final**:
+     - Muestra un resumen amigable al desarrollador con la cantidad de fixes importados, los scopes creados y confirma que la limpieza de origen se completó con éxito.

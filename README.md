@@ -1,8 +1,8 @@
-# fixes-agent
+# Skills-Fixes
 
-**Un flujo de trabajo de fixes técnicos, portátil y agnóstico al agente de IA.**
+**Un flujo de trabajo unificado de fixes técnicos versionados, portátil y optimizado para agentes de IA.**
 
-Genera y ejecuta correcciones/refactors versionados usando un formato estructurado (YAML, con soporte de lectura para Markdown legado), sin atar tu equipo a un único proveedor de IA. Funciona igual de bien con Claude Code, Gemini/Antigravity CLI, o cualquier otro agente capaz de correr comandos de shell y leer su salida.
+Este paquete estandariza cómo un equipo de desarrollo diseña, documenta, aplica y valida correcciones técnicas (bugs, refactors, deuda técnica) utilizando herramientas de IA (Claude Code, Cursor, Codex, Gemini/Antigravity) de forma integrada y ordenada, centralizando todo en la carpeta unificada **`.ia/`** del proyecto.
 
 Mantenido por **[Master Tech Team](https://mastertechteam.com)**.
 
@@ -11,291 +11,217 @@ Mantenido por **[Master Tech Team](https://mastertechteam.com)**.
 ## Índice
 
 - [¿Qué es esto?](#qué-es-esto)
-- [¿Por qué "agente-agnóstico"?](#por-qué-agente-agnóstico)
 - [Instalación](#instalación)
-- [Configuración (`fixes-config.yaml`)](#configuración-fixes-configyaml)
-- [Estructura de carpetas de fixes](#estructura-de-carpetas-de-fixes)
-- [Comandos disponibles](#comandos-disponibles)
-  - [`generate-fix`](#1-generate-fix)
-  - [`apply-fix`](#2-apply-fix)
-  - [`import-context`](#3-import-context)
-- [Formatos de fix soportados](#formatos-de-fix-soportados)
-- [Modelo de seguridad](#modelo-de-seguridad)
-- [Preguntas frecuentes](#preguntas-frecuentes)
-- [Contribuir](#contribuir)
-- [Licencia y propiedad](#licencia-y-propiedad)
+  - [Método 1: Instalación Estructurada Automática (Recomendado)](#método-1-instalación-estructurada-automática-recomendado)
+  - [Método 2: Instalación Manual](#método-2-instalación-manual)
+- [Estructura de Carpetas Generada](#estructura-de-carpetas-generada)
+- [Ciclo de Vida y Skills Disponibles](#ciclo-de-vida-y-skills-disponibles)
+  - [1. Importar Contexto Histórico (`import-context`)](#1-importar-contexto-histórico-import-context)
+  - [2. Diseño de la Solución Técnica (`generate-fix`)](#2-diseño-de-la-solución-técnica-generate-fix)
+  - [3. Programación y Validación (`apply-fix`)](#3-programación-y-validación-apply-fix)
+- [Esquema YAML de los Fixes](#esquema-yaml-de-los-fixes)
+- [Modelo de Seguridad](#modelo-de-seguridad)
+- [Licencia y Propiedad](#licencia-y-propiedad)
 
 ---
 
 ## ¿Qué es esto?
 
-`fixes-agent` es un conjunto pequeño y portátil de scripts en Python (sin dependencias pesadas) que estandariza cómo un equipo crea, documenta, versiona y ejecuta fixes técnicos (bugs, refactors, deuda técnica) usando agentes de IA como Claude Code o Gemini.
-
-En vez de pedirle a un agente "arregla X" en texto libre y perder el contexto de por qué y cómo se resolvió, `fixes-agent` te da:
-
-- **Un formato estructurado** (YAML) para describir el problema, el plan de implementación, los archivos que se pueden tocar y el plan de verificación.
-- **Versionado automático**: si un problema está relacionado con un fix anterior, se crea como sub-versión (`fx-a1b2c3.1-...`) en vez de perder la trazabilidad.
-- **Un índice centralizado** (`00-indice.md`) con el historial de todos los fixes del repositorio, pendientes e implementados.
-- **Delimitación de archivos** (`can_modify` / `cannot_modify`) para acotar el alcance de lo que un agente puede tocar al ejecutar un fix.
-- **Tres comandos**: `generate-fix` (redactar el fix), `apply-fix` (implementarlo) e `import-context` (migrar fixes de una versión/repo anterior).
-
-Se instala copiando una carpeta (`tools/fixes-agent/`) dentro de cualquier proyecto — no requiere un backend, una base de datos, ni una cuenta en un servicio externo.
-
----
-
-## ¿Por qué "agente-agnóstico"?
-
-La primera versión de esta herramienta delegaba todo el trabajo pesado (redactar el YAML, implementar el fix) a un agente autónomo de **Gemini vía el SDK de Antigravity**, incluso cuando quien invocaba el comando ya era otro agente de IA (por ejemplo, Claude Code) con su propio contexto de la conversación. Eso significaba:
-
-- Depender de una `GEMINI_API_KEY` **siempre**, sin importar qué agente estuvieras usando.
-- Pagar/gestionar dos modelos por cada fix: el que atendía tu conversación y el que la herramienta invocaba por su cuenta.
-- No poder usar la herramienta con Claude Code, Cursor, Codex, o cualquier otro asistente sin configurar Gemini de todos modos.
-
-Por eso, por defecto, **estos scripts usan el motor `native`**: no llaman a ningún modelo. Hacen únicamente el trabajo mecánico y determinista (buscar fixes relacionados, calcular claves de versión, leer/escribir el índice, validar restricciones de archivos) e imprimen un **brief** en la terminal. El agente que te está atendiendo en ese momento —el que ya tiene el contexto completo de la conversación— es quien lee ese brief y hace el trabajo de redacción/implementación con sus propias herramientas.
-
-Gemini/Antigravity sigue disponible como **motor opcional** (`--engine gemini`) para los casos donde de verdad quieras ejecución desatendida, sin ningún agente conversacional al mando (por ejemplo, un cron job o una automatización headless).
-
-```
-                     ┌────────────────────────────┐
-                     │   Tu agente conversacional  │
-                     │ (Claude Code, Gemini, etc.) │
-                     └──────────────┬─────────────┘
-                                    │ ejecuta
-                                    ▼
-                     ┌────────────────────────────┐
-        motor        │   generate-fix / apply-fix │      motor
-       `native`  ◄───┤       (este repo)          ├───►  `gemini`
-     (default)       └──────────────┬─────────────┘   (opcional,
-                                    │ imprime brief         desatendido)
-                                    ▼
-                     El agente conversacional lee el
-                     brief y hace el trabajo real con
-                     sus propias herramientas.
-```
+`Skills-Fixes` es una arquitectura de prompts y plantillas de resultados que funciona de manera directa con cualquier LLM / Agente de IA. A diferencia de las versiones anteriores basadas en scripts de Python y dependencias locales:
+- **Cero dependencias**: Todo el comportamiento está definido en archivos de prompts estructurados en YAML (`.yaml`) y plantillas Markdown (`.md`).
+- **Portabilidad absoluta**: Cualquier agente que lea el contexto del proyecto (como Claude Code, Cursor, Codex o Antigravity) puede ejecutar las tareas siguiendo las instrucciones escritas en los prompts compartidos.
+- **Trazabilidad total**: Mantiene un índice maestro (`00-indice.md`) y bitácoras locales de ejecuciones e impacto funcional en cada módulo (scope) del repositorio.
 
 ---
 
 ## Instalación
 
-`fixes-agent` se instala **dentro de cada proyecto** que lo va a usar (no es un paquete global). Los pasos son los mismos sin importar el proyecto:
+### Método 1: Instalación Estructurada Automática (Recomendado)
 
-### 1. Copia la herramienta
+El script de instalación (`packages/fixes/install.js`) automatiza el aprovisionamiento de las carpetas, la copia de prompts y plantillas, y la generación de los adaptadores de skill de acuerdo con tu entorno.
 
-```bash
-git clone https://github.com/master-tech-team/workflow-agents.git tools/fixes-agent
-rm -rf tools/fixes-agent/.git   # vendoriza: lo dejas como archivos normales de tu repo
-```
+#### Pasos:
 
-> Alternativa: usarlo como submódulo git si prefieres poder actualizarlo con `git submodule update`. La mayoría de los equipos prefieren vendorizarlo (sin `.git` propio) para poder aplicarle parches locales sin conflictos.
+1. **Copiar las carpetas**:
+   Copia las siguientes carpetas a tu proyecto destino manteniendo la misma jerarquía relativa:
+   - `packages/fixes/` (donde reside `install.js`)
+   - `shared/prompts/fixes/` (prompts base de las skills en formato YAML)
+   - `shared/templates/results/` (plantillas de salida para los scopes)
 
-### 2. Dependencias de Python
+   *O de forma más simple, clona o copia el repositorio completo.*
 
-El motor `native` (el que se usa por defecto) solo necesita:
+2. **Ejecutar el instalador**:
+   Abre una terminal en la raíz de tu proyecto y ejecuta el script especificando:
+   - **Argumento 1**: Carpeta de configuración de tu agente (ej: `.agents`, `.claude`, `.codex`). *Por defecto: `.agents`*.
+   - **Argumento 2**: Carpeta raíz para configuración e IA del proyecto. *Por defecto: `.ia`*.
 
-```bash
-pip3 install pyyaml pydantic python-dotenv
-```
+   ```bash
+   # Estructura Estándar con Antigravity / Agents
+   node packages/fixes/install.js .agents .ia
 
-**Opcional — motor `gemini`.** Solo si vas a usar `--engine gemini` (ejecución desatendida sin agente conversacional al mando):
+   # Estructura con Claude Code
+   node packages/fixes/install.js .claude .ia
 
-```bash
-pip3 install google-antigravity
-export GEMINI_API_KEY="tu_clave_aqui"   # o en un archivo .env en la raíz de tu proyecto
-```
+   # Estructura personalizada
+   node packages/fixes/install.js .codex prompts
+   ```
 
-Consigue la clave en [Google AI Studio](https://aistudio.google.com/app/api-keys).
-
-### 3. Configura tu proyecto
-
-Crea `fixes-config.yaml` en la raíz de tu proyecto (usa [`fixes-config.yaml.example`](./fixes-config.yaml.example) como plantilla). Ver la sección [Configuración](#configuración-fixes-configyaml) abajo.
-
-### 4. Registra los comandos en tu agente de IA
-
-Elige según el agente que uses (puedes registrar varios a la vez si tu equipo usa distintas herramientas):
-
-<details>
-<summary><strong>Claude Code</strong> — slash commands nativos (recomendado)</summary>
-
-```bash
-mkdir -p .claude/commands
-cp -r tools/fixes-agent/commands/* .claude/commands/
-```
-
-Esto registra `/generate-fix`, `/apply-fix` e `/import-context` en el menú de comandos de Claude Code. Alternativa sin copiar archivos: pega las instrucciones de [`CLAUDE.md.example`](./CLAUDE.md.example) en el `CLAUDE.md` de tu proyecto.
-</details>
-
-<details>
-<summary><strong>Gemini / Antigravity</strong></summary>
-
-```bash
-mkdir -p .agents
-cp -r tools/fixes-agent/skills .agents/
-cp tools/fixes-agent/AGENTS.md.example .agents/AGENTS.md
-```
-
-Ajusta `.agents/AGENTS.md` si tu integración de Antigravity necesita algo adicional.
-</details>
-
-<details>
-<summary><strong>Otro agente (Cursor, Codex, un script propio, etc.)</strong></summary>
-
-El motor `native` solo necesita que tu agente pueda: (1) ejecutar un comando de shell, (2) leer su salida por stdout. Si tu herramienta soporta algún tipo de comando/skill/macro personalizado, dale instrucciones equivalentes a las de `CLAUDE.md.example` o `AGENTS.md.example` — la lógica es la misma independientemente del proveedor.
-</details>
+El script copiará los prompts base, las plantillas autocontenidas y generará los adaptadores de skill y los archivos de comandos (para Claude Code) ajustando las referencias de rutas a enlaces absolutos o relativos del proyecto de manera automática.
 
 ---
 
-## Configuración (`fixes-config.yaml`)
+### Método 2: Instalación Manual
 
-Vive en la raíz de tu proyecto (no en este repo — es específico de cada proyecto que instale la herramienta):
+Si prefieres tener control completo sobre los archivos copiados:
 
-```yaml
-# Directorio donde se guardan los fixes y el índice 00-indice.md
-fixes_dir: "fixes"
+1. Crea las subcarpetas de los adaptadores de skill y comandos bajo el directorio de tu agente (ej. `.agents`):
+   - `.agents/skills/generate-fix/SKILL.md`
+   - `.agents/skills/apply-fix/SKILL.md`
+   - `.agents/skills/import-context/SKILL.md`
+   - `.agents/commands/` (para los comandos markdown de Claude Code)
+   - `.agents/00-index.md`
 
-# Proyectos o componentes activos en tu repositorio.
-# En un monorepo, una entrada por app/paquete. En un repo simple, una o dos.
-projects:
-  - name: "frontend"
-    path: "src/frontend"
-  - name: "backend"
-    path: "src/backend"
-```
+2. Copia los prompts en formato YAML desde `shared/prompts/fixes/` en la raíz del repositorio a la ruta elegida de prompts compartidos en tu proyecto (ej: `.ia/shared/fixes/`):
+   - `.ia/shared/fixes/generate-fix-prompt.yaml`
+   - `.ia/shared/fixes/apply-fix-prompt.yaml`
+   - `.ia/shared/fixes/import-context-prompt.yaml`
+   - Copia también el contenido de `shared/templates/results/*` a `.ia/shared/fixes/templates/`.
 
----
-
-## Estructura de carpetas de fixes
-
-```
-<raíz-del-proyecto>/
-  fixes-config.yaml              # Configuración local del repositorio
-  fixes/                         # fixes_dir (el nombre es configurable)
-    00-indice.md                 # Índice unificado de todos los fixes
-    global/                      # Contexto global / multi-componente
-      00-indice.md
-      10-auth-vulnerabilidad.yaml
-    frontend/                    # Carpeta específica de un proyecto/componente
-      fx-a1b2c3-loader-race.yaml
-      fx-a1b2c3.1-loader-race-edge-case.yaml
-```
+3. Actualiza manualmente las referencias a las rutas de archivos dentro de los `SKILL.md` y de los archivos de comandos para que apunten a las ubicaciones reales de los archivos en tu proyecto.
 
 ---
 
-## Comandos disponibles
+## Estructura de Carpetas Generada
 
-### 1. `generate-fix`
-
-Analiza el índice de fixes existente y prepara el terreno para redactar uno nuevo.
-
-```bash
-# Interactivo (pregunta proyecto y descripción)
-./tools/fixes-agent/generate-fix
-
-# Vía CLI
-./tools/fixes-agent/generate-fix --project backend --problem "Optimizar consultas SQL en el endpoint de transacciones para evitar N+1"
-```
-
-**Motor `native` (default):** imprime un brief con el índice actual, los fixes existentes, una clave (hash) propuesta y el esquema YAML requerido. El agente que te atiende decide si el problema está relacionado con un fix previo (y lo versiona como sub-fix, ej. `82.1-*` o `fx-a1b2c3.1-*`) o si necesita una clave nueva, y luego escribe el YAML y actualiza `00-indice.md` con sus propias herramientas.
-
-**Motor `gemini` (opcional):** delega el análisis y la redacción completa a un agente autónomo de Antigravity, que escribe el archivo sin intervención:
-
-```bash
-./tools/fixes-agent/generate-fix --project backend --problem "..." --engine gemini
-```
-
----
-
-### 2. `apply-fix`
-
-Lee un fix existente e imprime todo lo necesario para implementarlo.
-
-```bash
-./tools/fixes-agent/apply-fix 82.1
-./tools/fixes-agent/apply-fix fixes/frontend/82.1-loader.yaml
-```
-
-**Motor `native` (default):** imprime un brief de implementación (contexto, pasos mecánicos, plan de verificación, `can_modify`/`cannot_modify`). El agente que te atiende implementa el fix directamente con sus propias herramientas de edición — sin llamar a ningún modelo ni requerir API key. Cuando termine y verifique el cambio, marca el resultado:
-
-```bash
-./tools/fixes-agent/apply-fix 82.1 --mark-resolved   # o --mark-failed
-```
-
-Esto actualiza el `status` del YAML a `Resuelto`/`Fallido` y mueve la entrada a `## Implementados` en `00-indice.md`.
-
-**Motor `gemini` (opcional):** arranca un agente autónomo de Antigravity que implementa el fix por su cuenta, respetando las mismas restricciones de archivos:
-
-```bash
-./tools/fixes-agent/apply-fix 82.1 --engine gemini
-# --allow-commands si quieres que ejecute comandos de shell sin pedir confirmación
-```
-
----
-
-### 3. `import-context`
-
-Migra fixes ya resueltos de una versión/repositorio anterior, para no perder el historial ni repetir soluciones ya conocidas.
-
-Se ejecuta como un **Slash Command** interactivo en el chat del agente:
+Una vez instalado en tu proyecto destino, la estructura de carpetas se verá así:
 
 ```text
-/import-context /ruta/a/fixes-de-la-version-anterior
+mi-proyecto/
+|-- .agents/                         <-- Carpeta del Agente (Opcional)
+|   |-- 00-index.md                  <-- Índice maestro de referencia de skills
+|   |-- commands/                    <-- Comandos nativos para Claude Code
+|   |   |-- generate-fix.md
+|   |   |-- apply-fix.md
+|   |   `-- import-context.md
+|   `-- skills/                      <-- Adaptadores de Skill para Antigravity / Cursor
+|       |-- generate-fix/SKILL.md
+|       |-- apply-fix/SKILL.md
+|       `-- import-context/SKILL.md
+|
+|-- .ia/                             <-- Carpeta unificada de IA y configuraciones
+|   |-- shared/                      <-- Fuente de verdad compartida (solo lectura para ejecución)
+|   |   `-- fixes/
+|   |       |-- generate-fix-prompt.yaml
+|   |       |-- apply-fix-prompt.yaml
+|   |       |-- import-context-prompt.yaml
+|   |       `-- templates/           <-- Plantillas que se copian a cada scope real
+|   |           |-- ejecuciones.md
+|   |           |-- ejecuciones.yaml
+|   |           |-- impacto-documentacion-funcional.md
+|   |           `-- impacto-documentacion-funcional.yaml
+|   |
+|   `-- results/                     <-- Carpeta de salida editable con el historial real del proyecto
+|       `-- fixes/
+|           |-- 00-indice.md         <-- Índice local de todos los fixes del proyecto
+|           |-- import-report-*.yaml <-- Reportes de importaciones realizadas
+|           `-- <scope>/             <-- Una subcarpeta por módulo afectado (ej: checkout, auth)
+|               |-- ejecuciones.md   <-- Log local de ejecuciones de este modulo
+|               |-- impacto-documentacion-funcional.md
+|               `-- pending/         <-- Fixes diseñados pero pendientes de implementar
+|                   `-- FX-YYYYMMDD-HHMM-hash-slug.yaml
+|               `-- implemented/     <-- Fixes aplicados con éxito en la base de código
+|                   `-- FX-YYYYMMDD-HHMM-hash-slug.yaml
+|
+`-- packages/fixes/                  <-- Paquete del instalador
 ```
 
-El agente de IA lee los archivos legados (YAML o Markdown) directamente y realiza la migración y el mapeo inteligente al nuevo formato YAML enriquecido utilizando sus capacidades de LLM (según las reglas de `.claude/commands/import-context.md` y `.agents/skills/import-context/SKILL.md`), actualizando `00-index.yaml` y eliminando la carpeta origen al finalizar.
+---
+
+## Ciclo de Vida y Skills Disponibles
+
+El flujo de trabajo estándar consta de tres comandos ejecutados en el chat de tu agente:
+
+```mermaid
+graph TD
+    A[Fixes antiguos/legados] -->|/import-context| B[Migración e indexado de historial]
+    C[Reporte de bug / refactor] -->|/generate-fix| D[Crear YAML de Fix en pending y actualizar índice]
+    D -->|/apply-fix| E[Escribir código, validar tests y mover a implemented]
+```
+
+### 1. Importar Contexto Histórico (`import-context`)
+Cuando tienes fixes antiguos documentados en texto libre (Markdown o formatos YAML antiguos) y quieres integrarlos en el historial estructurado de este proyecto:
+- **Comando**: `/import-context <ruta_directorio_antiguo>`
+- **Acción**: La IA leerá los archivos de la ruta especificada de forma inteligente, extraerá su contenido (título, descripción, archivos afectados, etc.), los estructurará bajo el nuevo formato YAML y los ubicará en la carpeta del proyecto correspondiente en estado `implemented`. Finalmente, generará un reporte de importación y eliminará la carpeta temporal de origen para evitar re-importaciones redundantes.
+
+### 2. Diseño de la Solución Técnica (`generate-fix`)
+Cuando se reporta un nuevo problema o requerimiento técnico:
+- **Comando**: `/generate-fix <descripción del problema>`
+- **Acción**: La IA deduce el módulo (scope) afectado en tu base de código, crea las carpetas de salida correspondientes en `.ia/results/fixes/<scope>/` si no existen (copiando las plantillas de `ejecuciones.md` e `impacto-documentacion-funcional.md`), genera un identificador único secuencial y un hash aleatorio, escribe un borrador estructurado en YAML bajo `.ia/results/fixes/<scope>/pending/` detallando el plan sugerido, las restricciones de seguridad y el plan de pruebas, e inserta la fila correspondiente en el índice maestro `00-indice.md`.
+
+### 3. Programación y Validación (`apply-fix`)
+Cuando el desarrollador da luz verde para codificar la solución:
+- **Comando**: `/apply-fix <hash_o_ID_del_fix>`
+- **Acción**: La IA lee el archivo YAML correspondiente bajo `pending/`, revisa los archivos que tiene permitido modificar (`scope.affected_paths`), escribe los cambios de código correspondientes en tu editor, ejecuta las pruebas y comandos de compilación indicados en `validation.commands`, actualiza el estado del YAML a `"implemented"` llenando los campos de la rama, commit y metadatos de validación, mueve el archivo YAML a `implemented/`, actualiza el índice `00-indice.md` y registra la ejecución en la bitácora local del módulo.
 
 ---
 
-## Formatos de fix soportados
+## Esquema YAML de los Fixes
 
-- **`.yaml` / `.yml`** — formato nativo de esta herramienta. Ver el esquema completo impreso por `generate-fix` en modo `native`, o los ejemplos en `fixes/`.
-- **`.md`** (lectura, best-effort) — si tu equipo ya documentaba fixes en Markdown antes de adoptar esta herramienta (título + metadata en bullets `**Campo:**` + secciones libres como "Problema", "Prompt para el agente", "Archivos modificados", "Validación", "Bitácora"), `apply-fix` puede encontrarlos y parsearlos igual que a un YAML, tolerando variaciones razonables de encabezado. `--mark-resolved`/`--mark-failed` actualiza el propio archivo `.md`, pero no reescribe índices con tablas complejas específicas de un proyecto — eso queda a cargo del agente.
-
----
-
-## Modelo de seguridad
-
-Cada fix declara explícitamente qué archivos puede tocar:
+Los archivos de fix generados por la herramienta se guardan en formato YAML y mantienen la compatibilidad con el esquema original del proyecto para garantizar soporte con herramientas previas. Ejemplo de estructura:
 
 ```yaml
-meta:
-  can_modify:
-    - src/frontend/components/Loader.tsx
-  cannot_modify:
-    - src/frontend/components/LoaderLegacy.tsx
+fix_id: "FX-20260709-1300-a7f3c91b-evitar-doble-pago"
+hash: "a7f3c91b"
+status: "pending"
+project:
+  key: "checkout"
+  type: "frontend"
+  framework: "react"
+title: "Evitar doble pago por doble click"
+problem:
+  description: "El botón de pagar realiza doble cobro si se presiona muy rápido"
+  symptoms:
+    - "Múltiples llamadas a Stripe onSubmit"
+  expected_behavior: "Deshabilitar botón de pago en submit"
+resolved_question:
+  question: "¿Qué resolvimos en este fix?"
+  answer: "Deshabilitar el botón de checkout en el estado de carga (isProcessing) para evitar peticiones redundantes."
+scope:
+  affected_paths:
+    - "src/frontend/checkout/CheckoutButton.tsx"
+  allowed_changes:
+    - "Agregar estado isProcessing y propiedad disabled"
+  out_of_scope:
+    - "No modificar el CSS global ni el SDK de Stripe"
+validation:
+  commands:
+    - "npm run test src/frontend/checkout/CheckoutButton.test.tsx"
+  manual_checks:
+    - "Hacer clics rápidos repetitivos en el botón de pago en la versión local"
+implementation_record:
+  implemented_at: null
+  implemented_by: null
+  git_branch: null
+  commit_hash: null
+  modified_files: []
+  validations_run: []
+  result: null
+  notes: null
 ```
 
-- **Motor `native`:** estas restricciones se comunican como instrucciones explícitas en el brief — el agente que implementa el fix debe respetarlas por diseño (no hay un sandbox técnico de por medio, así que el criterio del agente y las revisiones de código siguen siendo tu última línea de defensa).
-- **Motor `gemini`:** el SDK de Antigravity impone estas restricciones a nivel de política — cualquier intento de escribir fuera de `can_modify` se bloquea antes de tocar disco.
+---
 
-En ambos casos, revisa el diff antes de mergear. Esta herramienta reduce el alcance de lo que un agente puede tocar; no reemplaza el code review.
+## Modelo de Seguridad
+
+Este flujo de trabajo impone restricciones explícitas sobre las acciones de edición que el agente de IA puede realizar durante el comando `apply-fix`:
+1. El archivo de fix define la lista blanca de archivos a cambiar en `scope.affected_paths`.
+2. El agente de IA tiene la obligación por política de **modificar únicamente** esos archivos.
+3. Si el agente requiere modificar archivos no listados o archivos en `scope.out_of_scope`, debe detenerse inmediatamente y notificar al desarrollador para actualizar el plan en el YAML antes de proceder.
+
+Esto limita drásticamente el "radio de explosión" o posibilidad de regresiones accidentales en archivos no relacionados durante la codificación automática por IA.
 
 ---
 
-## Preguntas frecuentes
-
-**¿Necesito una cuenta de Google/Gemini para usar esto?**
-No. El motor `native` (el que se usa por defecto) no llama a ningún modelo. Gemini solo es necesario si eliges explícitamente `--engine gemini`.
-
-**¿Funciona con Claude Code?**
-Sí — es, de hecho, el caso de uso principal del motor `native`: Claude Code ejecuta el script, lee el brief impreso, e implementa el fix con sus propias herramientas (Read/Edit/Bash).
-
-**¿Puedo usarlo con un agente que no sea Claude ni Gemini?**
-Sí, siempre que ese agente pueda ejecutar un comando de shell y leer su salida. Adapta las instrucciones de `CLAUDE.md.example`/`AGENTS.md.example` al mecanismo de comandos personalizados de tu herramienta.
-
-**¿Qué pasa si mi equipo ya tenía fixes documentados en Markdown?**
-`apply-fix` los puede leer directamente (ver [Formatos de fix soportados](#formatos-de-fix-soportados)); no necesitas migrarlos a YAML para empezar a usar la herramienta, aunque `generate-fix` sigue produciendo YAML para los fixes nuevos.
-
----
-
-## Contribuir
-
-Este repositorio es la fuente de verdad del flujo de trabajo de fixes — los cambios aquí se propagan (vía copia/vendorización) a los proyectos que lo instalan. Antes de modificar `apply-fix.py` o `generate-fix.py`:
-
-- Mantén el motor `native` sin dependencias de un proveedor de IA específico — es el corazón de por qué esta herramienta es portátil.
-- Si agregas una integración nueva (otro motor, otro formato de fix), hazla opt-in y documenta el flag correspondiente en este README.
-- Prueba ambos motores (`native` y `gemini`) antes de abrir un PR si tu cambio toca lógica compartida entre ambos.
-
----
-
-## Licencia y propiedad
+## Licencia y Propiedad
 
 © [Master Tech Team](https://mastertechteam.com). Todos los derechos reservados salvo que se indique lo contrario en un archivo `LICENSE` de este repositorio.

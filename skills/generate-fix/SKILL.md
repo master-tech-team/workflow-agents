@@ -1,19 +1,16 @@
 ---
 name: generate-fix
-description: "Analiza el índice de fixes y prepara el brief YAML: el agente actual lo redacta."
+description: "Analiza un bug/refactor, identifica el scope/proyecto, crea el borrador del fix (formato original YAML) bajo .ia/results/fixes/<proyecto>/pending/ e indexa en 00-indice.md"
 ---
 
-# Generar Fix
+# Generate Fix
 
-Por defecto (motor `native`) este comando NO invoca ningún modelo externo. Escanea `00-index.yaml` y los fixes existentes, calcula la clave de versión basada en hash propuesta, crea el borrador en la subcarpeta `pending/` del proyecto correspondiente, y actualiza el índice `00-index.yaml`.
+Esta skill está configurada para ejecutarse a través de un prompt compartido centralizado en el proyecto.
 
-## Ejecución
+Para ejecutar esta skill, debes leer y seguir estrictamente las instrucciones detalladas del prompt en formato YAML en la siguiente ruta:
+[generate-fix-prompt.yaml](../../shared/prompts/fixes/generate-fix-prompt.yaml)
 
-Cuando el usuario escribe `/generate-fix <descripción>`:
-1. Ejecuta:
-   ```bash
-   ./tools/fixes-agent/generate-fix -m "<descripción>"
-   ```
-2. Lee el brief impreso.
-3. Completa los campos detallados del archivo YAML borrador creado en `pending/` (por ejemplo, el alcance, los pasos, y la validación).
-4. Muestra al usuario la ruta del archivo y explica brevemente qué corregirá este fix.
+## Instrucciones de Ejecución
+1. Lee las especificaciones del archivo YAML del prompt compartido para entender los parámetros de entrada requeridos.
+2. Ejecuta los pasos indicados en las instrucciones del prompt.
+3. Guarda el resultado en el directorio de resultados correspondientes.

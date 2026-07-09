@@ -1,57 +1,29 @@
-# CLAUDE.md instructions for Claude Code
+# CLAUDE.md instructions for Claude Code (Skills-Fixes)
 
-## Fixes Slash Commands (fixes-agent)
+Este proyecto utiliza el flujo de trabajo unificado de **Skills-Fixes** para gestionar, diseñar y aplicar correcciones técnicas.
 
-This project uses `fixes-agent` (see `tools/fixes-agent/README.md`) to create
-and execute technical fixes. Wire it into Claude Code with either option
-below — Option A is recommended since it registers real slash commands
-instead of relying on free-text instructions.
+## Registro de Comandos en Claude Code
 
-### Option A — Native Claude Code slash commands (recommended)
-
-Copy the command definitions once, from the repo root:
+Para habilitar los comandos rápidos `/generate-fix`, `/apply-fix` y `/import-context` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:
 
 ```bash
 mkdir -p .claude/commands
-cp -r tools/fixes-agent/commands/* .claude/commands/
+cp -r packages/fixes/commands/* .claude/commands/   # o desde la carpeta de instalación
 ```
 
-This registers `/generate-fix`, `/apply-fix`, and `/import-context` directly
-in Claude Code's command menu. You can delete this section from CLAUDE.md
-once Option A is in place — it's redundant with the copied commands.
+Una vez copiados, Claude Code leerá los archivos de comandos y te guiará para que consultes dinámicamente los prompts compartidos en la carpeta `.ia/shared/fixes/`.
 
-### Option B — CLAUDE.md interception (no files to copy)
+---
 
-Keep this block in `CLAUDE.md` so Claude Code intercepts the slash commands
-manually and runs the underlying scripts itself:
+## Flujo de Trabajo y Prompts Compartidos
 
-* **Create Fix**: `/generate-fix <descripción>` → run:
-  ```bash
-  ./tools/fixes-agent/generate-fix -m "<descripción>"
-  ```
-* **Apply/Execute Fix**: `/apply-fix <clave>` → run:
-  ```bash
-  ./tools/fixes-agent/apply-fix <clave>
-  ```
-* **Import History**: `/import-context <ruta>` → Do NOT execute any local terminal command. Perform the import intelligently using your LLM reasoning according to the command definition in `.claude/commands/import-context.md`.
+Al ejecutar cualquiera de las acciones, debes leer los prompts base en formato YAML que contienen las instrucciones detalladas:
 
-### Engine model
+- **Crear un Fix (`/generate-fix <descripción>`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/generate-fix-prompt.yaml](file:///.ia/shared/fixes/generate-fix-prompt.yaml)`
+  
+- **Aplicar un Fix (`/apply-fix <hash>`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/apply-fix-prompt.yaml](file:///.ia/shared/fixes/apply-fix-prompt.yaml)`
 
-By default (`native` engine) these commands do **not** call Gemini or any
-other external model: they do the mechanical work (versioning, index
-bookkeeping, `can_modify`/`cannot_modify` validation) and print a brief.
-**Claude Code itself** must read that brief and draft/implement the fix with
-its own tools (Read/Edit/Bash), then mark the result without invoking any
-model:
-
-```bash
-./tools/fixes-agent/apply-fix <clave> --mark-resolved   # or --mark-failed
-```
-
-`apply-fix` supports both `.yaml`/`.yml` fixes and legacy `.md` fixes
-(best-effort parser), useful if this project already documented fixes in
-Markdown before adopting this tool.
-
-Only add `--engine gemini` to `generate-fix`/`apply-fix` if the user
-explicitly asks to delegate the drafting/implementation to an autonomous
-Gemini/Antigravity agent (requires `GEMINI_API_KEY`, not always available).
+- **Importar Historial (`/import-context <ruta>`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/import-context-prompt.yaml](file:///.ia/shared/fixes/import-context-prompt.yaml)`

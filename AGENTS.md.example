@@ -1,67 +1,30 @@
-# Antigravity Workspace Rules for fixes-agent
+# Antigravity Workspace Rules for Skills-Fixes
 
-These rules configure Gemini (Antigravity) to intercept the slash commands of
-the fixes-agent workflow (see `tools/fixes-agent/README.md`, or wherever you
-installed this tool, for the full reference).
+Estas reglas configuran el agente de Antigravity para ejecutar el flujo de trabajo de **Skills-Fixes** en este proyecto.
 
-## Engine model — read this first
+## Principio de Operación
 
-By default these tools run in the **`native` engine**: the scripts do NOT
-call Gemini, Claude, or any external model themselves. They do the mechanical
-work only — versioning, index bookkeeping, `can_modify`/`cannot_modify`
-validation — and print a brief. **You** (the agent handling this chat) must
-read that brief and do the actual drafting/implementation yourself, using
-your own tools. This keeps the workflow usable from any agent, not just
-Gemini.
+Este sistema es 100% agnóstico del agente de IA. No utiliza ejecutables binarios ni scripts externos obligatorios de Python. Se basa en **prompts estructurados en YAML** que se copian en el proyecto destino bajo `.ia/shared/fixes/`.
 
-An optional `--engine gemini` flag exists for unattended execution (no
-conversational agent driving the session) via the Antigravity SDK; it
-requires `pip3 install google-antigravity` and `GEMINI_API_KEY`. Only use it
-if the user explicitly asks for it.
+El agente de IA (tú) debe leer y seguir directamente las instrucciones contenidas en esos prompts YAML al procesar los comandos o invocar las skills del agente.
 
-## Slash Commands Interception
+---
 
-Whenever the user starts a prompt with a slash command prefix below, execute
-the corresponding command with the `run_command` tool at the project's root
-directory.
+## Intercepción de Comandos / Skills
 
-### 1. `/generate-fix`
-When the user types `/generate-fix <desc>` (or asks to generate a fix):
-* **Action**: Execute (default `native` engine — no external model call):
-  ```bash
-  ./tools/fixes-agent/generate-fix -m "<desc>"
-  ```
-  *(If the project name is known or implied, optionally pass it with `-p <project>`)*.
-* **Flow**: The script prints a brief — existing fixes, current index content,
-  a proposed hash, and the required YAML schema. It does NOT write the fix
-  file itself. You must analyze whether this relates to an existing fix (to
-  version it as a sub-fix) or needs a new key, write the resulting YAML file
-  in the right project subfolder, and update `00-indice.md` yourself.
-* Only add `--engine gemini` if the user explicitly asks to delegate the
-  drafting to an autonomous Gemini/Antigravity agent (requires `GEMINI_API_KEY`).
+Cuando se invocan las skills o comandos equivalentes, el agente debe leer el prompt YAML correspondiente:
 
-### 2. `/apply-fix`
-When the user types `/apply-fix <key>` (or asks to execute/implement a fix):
-* **Action**: Execute (default `native` engine — no external model call):
-  ```bash
-  ./tools/fixes-agent/apply-fix <key>
-  ```
-* **Flow**: The script prints an implementation brief (context, mechanical
-  steps, verification plan, `can_modify`/`cannot_modify`) — it does NOT
-  implement anything itself. You must implement the fix directly with your
-  own file/shell tools, respecting the file restrictions, then verify it.
-* Supports both `.yaml`/`.yml` fixes (this tool's native format) and legacy
-  `.md` fixes (best-effort parser), useful if the project already documented
-  fixes in Markdown before adopting this tool.
-* Once done, mark the result (no model call involved):
-  ```bash
-  ./tools/fixes-agent/apply-fix <key> --mark-resolved   # or --mark-failed
-  ```
-* Only add `--engine gemini` if the user explicitly asks to delegate
-  implementation to an autonomous Gemini/Antigravity agent (requires
-  `GEMINI_API_KEY`); that mode runs interactively and asks for `y/n`
-  confirmations.
+### 1. `/generate-fix` (o la skill `generate-fix`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/generate-fix-prompt.yaml](file:///.ia/shared/fixes/generate-fix-prompt.yaml)`
+- **Ejecución**: Analiza el problema, infiere el módulo (scope), crea la subcarpeta del módulo en `.ia/results/fixes/<scope>/`, crea los archivos de bitácora vacíos a partir de las plantillas de ser necesario, genera el archivo del fix YAML (en estado `pending` y con formato original) y añade la entrada correspondiente al índice `.ia/results/fixes/00-indice.md`.
 
-### 3. `/import-context`
-When the user types `/import-context <path>`:
-* **Action**: Do NOT execute any local terminal command. Read the legacy fixes from the source directory `<path>` and migrate them intelligently using your LLM context following the detailed instructions in `.agents/skills/import-context/SKILL.md`.
+### 2. `/apply-fix <hash>` (o la skill `apply-fix`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/apply-fix-prompt.yaml](file:///.ia/shared/fixes/apply-fix-prompt.yaml)`
+- **Ejecución**: Localiza el archivo del fix correspondiente al hash provisto bajo `.ia/results/fixes/**/pending/`, lee su brief, implementa los cambios en los archivos permitidos, ejecuta las pruebas de validación especificadas, y tras el éxito, mueve el fix a la carpeta `implemented/`, actualiza su estado en el índice maestro y registra la ejecución en la bitácora local `.ia/results/fixes/<scope>/ejecuciones.md`.
+
+### 3. `/import-context <ruta>` (o la skill `import-context`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/import-context-prompt.yaml](file:///.ia/shared/fixes/import-context-prompt.yaml)`
+- **Ejecución**: Escanea los archivos de fixes antiguos en la `<ruta>` provista, los migra al formato unificado de YAMLs del proyecto, actualiza el índice general, crea el reporte de importación y elimina la carpeta de origen para evitar duplicados.

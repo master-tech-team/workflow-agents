@@ -1,0 +1,3 @@
+rules:
+  - "Si un fix altera el comportamiento esperado por el usuario final, debe registrarse en la tabla de este archivo."
+  - "El estado inicial del registro debe ser PENDIENTE."

@@ -1,23 +1,16 @@
 ---
 name: apply-fix
-description: "Aplica un fix (YAML o Markdown legado): el agente actual implementa los cambios."
+description: "Busca un fix por clave/hash, lee el brief del fix, codifica los cambios respetando can_modify/cannot_modify, valida, mueve el YAML a implemented/, registra metadatos de ejecución e indexa"
 ---
 
-# Aplicar Fix
+# Apply Fix
 
-Por defecto (motor `native`) este comando NO invoca ningún modelo externo. Busca el fix por su hash o clave e imprime un brief con el contexto, los pasos mecánicos y las restricciones de archivos (`affected_paths` y `out_of_scope`). **Tú** (el agente de IA) debes implementar el fix y verificarlo.
+Esta skill está configurada para ejecutarse a través de un prompt compartido centralizado en el proyecto.
 
-## Ejecución
+Para ejecutar esta skill, debes leer y seguir estrictamente las instrucciones detalladas del prompt en formato YAML en la siguiente ruta:
+[apply-fix-prompt.yaml](../../shared/prompts/fixes/apply-fix-prompt.yaml)
 
-Cuando el usuario escribe `/apply-fix <hash>`:
-1. Ejecuta:
-   ```bash
-   ./tools/fixes-agent/apply-fix <hash>
-   ```
-2. Lee el brief impreso e implementa el fix en los archivos permitidos.
-3. Ejecuta el plan de validación.
-4. Marca el resultado:
-   ```bash
-   ./tools/fixes-agent/apply-fix <hash> --mark-resolved
-   # o --mark-failed si no se pudo completar
-   ```
+## Instrucciones de Ejecución
+1. Lee las especificaciones del archivo YAML del prompt compartido para entender los parámetros de entrada requeridos.
+2. Ejecuta los pasos indicados en las instrucciones del prompt.
+3. Guarda el resultado en el directorio de resultados correspondientes.

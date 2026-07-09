@@ -1,0 +1,3 @@
+rules:
+  - "Cada ejecución exitosa de apply-fix debe registrarse como una nueva fila en la tabla de historial."
+  - "No se debe eliminar el historial previo."

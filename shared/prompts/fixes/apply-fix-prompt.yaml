@@ -1,0 +1,62 @@
+name: apply-fix
+description: "Busca un fix por clave/hash, lee el brief del fix, codifica los cambios respetando can_modify/cannot_modify, valida, mueve el YAML a implemented/, registra metadatos de ejecución e indexa"
+inputs:
+  fix_key:
+    type: string
+    description: "Clave, ID o hash corto del fix a aplicar (ej: a7f3c91b, checkout-FIX-0001)"
+    required: true
+  output_path:
+    type: string
+    description: "Ruta de salida para los fixes del proyecto. Por defecto: .ia/results/fixes"
+    required: false
+
+instructions: |
+  Sigue estos pasos detallados para aplicar y validar el fix técnico:
+
+  1. **Inicialización**:
+     - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/fixes`).
+     - Busca de forma recursiva en `output_path` cualquier archivo `.yaml` que contenga el valor de `fix_key` en su nombre o en su campo `hash` / `fix_id`.
+     - Si no se encuentra ningún archivo, informa al desarrollador.
+
+  2. **Lectura del Brief**:
+     - Lee el contenido completo del archivo YAML del fix.
+     - Extrae e identifica:
+       - `scope.affected_paths`: Archivos que se permite modificar.
+       - `scope.out_of_scope`: Archivos que **bajo ninguna circunstancia** deben ser modificados.
+       - `implementation.steps`: Pasos de programación a realizar.
+       - `validation.commands` y `validation.manual_checks`: Plan de verificación y pruebas.
+
+  3. **Codificación de la Solución**:
+     - Implementa los cambios descritos en los pasos de implementación.
+     - **Regla de Seguridad**: Solo puedes modificar los archivos indicados en `scope.affected_paths`. Si necesitas modificar cualquier otro, detén la ejecución e informa.
+
+  4. **Verificación técnica**:
+     - Ejecuta secuencialmente los comandos listados en `validation.commands` en la terminal (ej: `npm run test`, `npm run build`, etc.).
+     - Realiza los chequeos manuales indicados en `validation.manual_checks`.
+     - Registra si todas las validaciones pasaron con éxito.
+
+  5. **Actualización de Archivos y Metadatos**:
+     Si las validaciones pasaron con éxito:
+     - Edita el archivo YAML del fix:
+       - Cambia `status` a `"implemented"`.
+       - En `implementation_record`, llena:
+         - `implemented_at`: Fecha y hora actual en formato ISO.
+         - `implemented_by`: Tu nombre de agente o el usuario de git.
+         - `git_branch`: Nombre de la rama git actual.
+         - `commit_hash`: Hash del commit actual o "local-changes" si no se ha commiteado.
+         - `modified_files`: Lista de archivos modificados durante la ejecución.
+         - `validations_run`: Lista de comandos de validación ejecutados.
+         - `result`: `"success"`
+         - `notes`: Breve comentario de lo realizado.
+     - Mueve el archivo YAML:
+       - De: `.ia/results/fixes/<proyecto>/pending/<nombre_archivo>.yaml`
+       - A: `.ia/results/fixes/<proyecto>/implemented/<nombre_archivo>.yaml`
+       (Crea el directorio `implemented/` si no existe).
+     - Actualiza el índice `.ia/results/fixes/00-indice.md`:
+       - Cambia el estado del fix de `pending` a `implemented` en la tabla de fixes.
+     - Registra la ejecución en la bitácora de ejecuciones `.ia/results/fixes/<proyecto>/ejecuciones.md`:
+       - Agrega una nueva fila al principio (o al final) de la tabla de historial con la fecha/hora, ID de fix, estado `implemented`, autor, archivos modificados y resultado de las pruebas.
+
+  6. **Respuesta final**:
+     - Presenta un informe de finalización detallado al desarrollador.
+     - Indica los archivos modificados, los comandos ejecutados exitosamente, y la nueva ubicación del archivo de fix.

@@ -1,0 +1,147 @@
+name: generate-fix
+description: "Analiza un bug/refactor, identifica el scope/proyecto, crea el borrador del fix (formato original YAML) bajo .ia/results/fixes/<proyecto>/pending/ e indexa en 00-indice.md"
+inputs:
+  issue_description:
+    type: string
+    description: "Descripción detallada del problema o refactorización"
+    required: true
+  module_name:
+    type: string
+    description: "Nombre del módulo o scope (ej. checkout, billing). Si no se provee, la IA debe deducirlo"
+    required: false
+  expected_behavior:
+    type: string
+    description: "Comportamiento esperado tras aplicar el fix"
+    required: false
+  current_behavior:
+    type: string
+    description: "Comportamiento incorrecto actual"
+    required: false
+  stack:
+    type: string
+    description: "Stack tecnológico relevante (ej. React, Stripe, Node.js)"
+    required: false
+  constraints:
+    type: string
+    description: "Restricciones específicas (ej. no cambiar dependencias)"
+    required: false
+  files_to_review:
+    type: array
+    items:
+      type: string
+    description: "Archivos relevantes para revisar"
+    required: false
+  output_path:
+    type: string
+    description: "Ruta de salida para los fixes del proyecto. Por defecto: .ia/results/fixes"
+    required: false
+
+instructions: |
+  Sigue estos pasos detallados para generar el borrador del fix técnico:
+
+  1. **Inicialización**:
+     - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/fixes`).
+     - Si la carpeta de resultados no existe, créala.
+     - Lee el índice de fixes `.ia/results/fixes/00-indice.md` si existe.
+
+  2. **Deducción y Validación del Scope/Módulo**:
+     - Si `module_name` no fue provisto, escanea el repositorio buscando la zona de código afectada por el problema usando los archivos listados en `files_to_review` o buscando por palabras clave.
+     - Asigna un nombre al modulo/scope en minúsculas y formato slug (ej: `checkout`, `authentication`).
+     - Asegúrate de que exista la carpeta `.ia/results/fixes/<scope>/`. Si no existe, créala.
+     - En la carpeta del scope, si no existen los archivos `ejecuciones.md` e `impacto-documentacion-funcional.md`, cópialos desde la carpeta de plantillas `.ia/shared/fixes/templates/`.
+
+  3. **Identificación y Numeración del Fix**:
+     - Analiza el índice `.ia/results/fixes/00-indice.md` para contar cuántos fixes existen ya registrados en este `scope`.
+     - Determina el siguiente número secuencial (ej. si no hay ninguno para `checkout`, será `0001`; si ya hay uno, será `0002`).
+     - El ID del fix seguirá la convención `<scope>-FIX-<NúmeroSecuencial>` (ej. `checkout-FIX-0001`).
+     - Genera un hash aleatorio de 8 caracteres hexadecimales.
+     - Define el nombre de archivo siguiendo la convención:
+       `FX-YYYYMMDD-HHMM-<hash>-<slug-del-titulo>.yaml`
+       Donde `YYYYMMDD` y `HHMM` corresponden a la fecha y hora local actual.
+
+  4. **Creación del YAML (Esquema Original)**:
+     Crea el archivo del fix bajo `.ia/results/fixes/<scope>/pending/FX-YYYYMMDD-HHMM-<hash>-<slug>.yaml` con el siguiente esquema original:
+     ```yaml
+     fix_id: "FX-YYYYMMDD-HHMM-<hash>-<slug>"
+     hash: "<hash>"
+     status: "pending"
+     project:
+       key: "<scope>"
+       type: "Describir si es frontend/backend/database/config"
+       framework: "<stack tecnológico>"
+     title: "<Título descriptivo y corto del fix>"
+     problem:
+       description: |
+         <issue_description>
+       symptoms:
+         - "<Síntoma observable 1>"
+       expected_behavior: |
+         <expected_behavior o comportamiento esperado del sistema>
+     resolved_question:
+       question: "¿Qué resolvimos en este fix?"
+       answer: |
+         <Explicación corta de la solución propuesta y qué queda protegido>
+     context:
+       summary: |
+         <Resumen del contexto mínimo para implementar el fix>
+       related_fixes: []
+       legacy_references: []
+     scope:
+       affected_paths:
+         - "<Ruta de archivo que se modificará>"
+       allowed_changes:
+         - "<Cambios concretos permitidos>"
+       out_of_scope:
+         - "<Cambios o archivos fuera del alcance>"
+     root_cause_analysis:
+       suspected_causes:
+         - "<Causa sospechosa del bug>"
+       files_to_inspect_first:
+         - "<Archivos a revisar primero>"
+     implementation:
+       strategy:
+         - "<Estrategia técnica para solucionar el problema>"
+       steps:
+         - "<Paso mecánico 1 para codificar la solución>"
+         - "<Paso mecánico 2 para codificar la solución>"
+       refactor_notes:
+         - "Mantener cambios pequeños y localizados."
+     security:
+       considerations:
+         - "Validar inputs y sanitizar datos."
+       forbidden:
+         - "No hardcodear secretos."
+     quality:
+       best_practices:
+         - "Respetar la arquitectura y estilos del proyecto."
+     validation:
+       commands:
+         - "<Comando 1 para correr test unitario o validación del build>"
+       manual_checks:
+         - "<Paso de validación manual o visual en local>"
+       acceptance_criteria:
+         - "El bug original queda resuelto sin romper lógica adyacente."
+     rollback:
+       plan:
+         - "Revertir cambios con git checkout."
+     implementation_record:
+       implemented_at: null
+       implemented_by: null
+       git_branch: null
+       commit_hash: null
+       modified_files: []
+       validations_run: []
+       result: null
+       notes: null
+     ```
+
+  5. **Actualización del Índice maestro**:
+     - Si `.ia/results/fixes/00-indice.md` no existe, créalo con un encabezado descriptivo y dos secciones: "Scopes" y "Fixes Registrados".
+     - Agrega el nuevo fix a la tabla de fixes de `.ia/results/fixes/00-indice.md` con el estado `pending`:
+       `| <scope> | <hash> | pending | <Título descriptivo del fix> |`
+     - Si el scope es nuevo, agrégalo a la tabla de "Scopes" del índice:
+       `| <scope> | <ruta_principal_del_codigo> | .ia/results/fixes/<scope>/ | <evidencia de archivos detectados> |`
+
+  6. **Respuesta final**:
+     - Informa al desarrollador de la creación exitosa del borrador del fix.
+     - Proporciona la ruta exacta al archivo YAML creado.
