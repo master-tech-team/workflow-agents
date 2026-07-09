@@ -17,7 +17,7 @@ Mantenido por **[Master Tech Team](https://mastertechteam.com)**.
 - [Estructura de carpetas de fixes](#estructura-de-carpetas-de-fixes)
 - [Comandos disponibles](#comandos-disponibles)
   - [`generate-fix`](#1-generate-fix)
-  - [`exec-fix`](#2-exec-fix)
+  - [`apply-fix`](#2-apply-fix)
   - [`import-context`](#3-import-context)
 - [Formatos de fix soportados](#formatos-de-fix-soportados)
 - [Modelo de seguridad](#modelo-de-seguridad)
@@ -37,7 +37,7 @@ En vez de pedirle a un agente "arregla X" en texto libre y perder el contexto de
 - **Versionado automático**: si un problema está relacionado con un fix anterior, se crea como sub-versión (`fx-a1b2c3.1-...`) en vez de perder la trazabilidad.
 - **Un índice centralizado** (`00-indice.md`) con el historial de todos los fixes del repositorio, pendientes e implementados.
 - **Delimitación de archivos** (`can_modify` / `cannot_modify`) para acotar el alcance de lo que un agente puede tocar al ejecutar un fix.
-- **Tres comandos**: `generate-fix` (redactar el fix), `exec-fix` (implementarlo) e `import-context` (migrar fixes de una versión/repo anterior).
+- **Tres comandos**: `generate-fix` (redactar el fix), `apply-fix` (implementarlo) e `import-context` (migrar fixes de una versión/repo anterior).
 
 Se instala copiando una carpeta (`tools/fixes-agent/`) dentro de cualquier proyecto — no requiere un backend, una base de datos, ni una cuenta en un servicio externo.
 
@@ -63,7 +63,7 @@ Gemini/Antigravity sigue disponible como **motor opcional** (`--engine gemini`) 
                                     │ ejecuta
                                     ▼
                      ┌────────────────────────────┐
-        motor        │   generate-fix / exec-fix  │      motor
+        motor        │   generate-fix / apply-fix │      motor
        `native`  ◄───┤       (este repo)          ├───►  `gemini`
      (default)       └──────────────┬─────────────┘   (opcional,
                                     │ imprime brief         desatendido)
@@ -121,7 +121,7 @@ mkdir -p .claude/commands
 cp -r tools/fixes-agent/commands/* .claude/commands/
 ```
 
-Esto registra `/generate-fix`, `/exec-fix` e `/import-context` en el menú de comandos de Claude Code. Alternativa sin copiar archivos: pega las instrucciones de [`CLAUDE.md.example`](./CLAUDE.md.example) en el `CLAUDE.md` de tu proyecto.
+Esto registra `/generate-fix`, `/apply-fix` e `/import-context` en el menú de comandos de Claude Code. Alternativa sin copiar archivos: pega las instrucciones de [`CLAUDE.md.example`](./CLAUDE.md.example) en el `CLAUDE.md` de tu proyecto.
 </details>
 
 <details>
@@ -204,19 +204,19 @@ Analiza el índice de fixes existente y prepara el terreno para redactar uno nue
 
 ---
 
-### 2. `exec-fix`
+### 2. `apply-fix`
 
 Lee un fix existente e imprime todo lo necesario para implementarlo.
 
 ```bash
-./tools/fixes-agent/exec-fix 82.1
-./tools/fixes-agent/exec-fix fixes/frontend/82.1-loader.yaml
+./tools/fixes-agent/apply-fix 82.1
+./tools/fixes-agent/apply-fix fixes/frontend/82.1-loader.yaml
 ```
 
 **Motor `native` (default):** imprime un brief de implementación (contexto, pasos mecánicos, plan de verificación, `can_modify`/`cannot_modify`). El agente que te atiende implementa el fix directamente con sus propias herramientas de edición — sin llamar a ningún modelo ni requerir API key. Cuando termine y verifique el cambio, marca el resultado:
 
 ```bash
-./tools/fixes-agent/exec-fix 82.1 --mark-resolved   # o --mark-failed
+./tools/fixes-agent/apply-fix 82.1 --mark-resolved   # o --mark-failed
 ```
 
 Esto actualiza el `status` del YAML a `Resuelto`/`Fallido` y mueve la entrada a `## Implementados` en `00-indice.md`.
@@ -224,7 +224,7 @@ Esto actualiza el `status` del YAML a `Resuelto`/`Fallido` y mueve la entrada a 
 **Motor `gemini` (opcional):** arranca un agente autónomo de Antigravity que implementa el fix por su cuenta, respetando las mismas restricciones de archivos:
 
 ```bash
-./tools/fixes-agent/exec-fix 82.1 --engine gemini
+./tools/fixes-agent/apply-fix 82.1 --engine gemini
 # --allow-commands si quieres que ejecute comandos de shell sin pedir confirmación
 ```
 
@@ -234,18 +234,20 @@ Esto actualiza el `status` del YAML a `Resuelto`/`Fallido` y mueve la entrada a 
 
 Migra fixes ya resueltos de una versión/repositorio anterior, para no perder el historial ni repetir soluciones ya conocidas.
 
-```bash
-./tools/fixes-agent/import-context /ruta/a/fixes-de-la-version-anterior
+Se ejecuta como un **Slash Command** interactivo en el chat del agente:
+
+```text
+/import-context /ruta/a/fixes-de-la-version-anterior
 ```
 
-No usa ningún modelo: copia los archivos a la carpeta del proyecto correspondiente y los registra bajo `## Implementados` en `00-indice.md`.
+El agente de IA lee los archivos legados (YAML o Markdown) directamente y realiza la migración y el mapeo inteligente al nuevo formato YAML enriquecido utilizando sus capacidades de LLM (según las reglas de `.claude/commands/import-context.md` y `.agents/skills/import-context/SKILL.md`), actualizando `00-index.yaml` y eliminando la carpeta origen al finalizar.
 
 ---
 
 ## Formatos de fix soportados
 
 - **`.yaml` / `.yml`** — formato nativo de esta herramienta. Ver el esquema completo impreso por `generate-fix` en modo `native`, o los ejemplos en `fixes/`.
-- **`.md`** (lectura, best-effort) — si tu equipo ya documentaba fixes en Markdown antes de adoptar esta herramienta (título + metadata en bullets `**Campo:**` + secciones libres como "Problema", "Prompt para el agente", "Archivos modificados", "Validación", "Bitácora"), `exec-fix` puede encontrarlos y parsearlos igual que a un YAML, tolerando variaciones razonables de encabezado. `--mark-resolved`/`--mark-failed` actualiza el propio archivo `.md`, pero no reescribe índices con tablas complejas específicas de un proyecto — eso queda a cargo del agente.
+- **`.md`** (lectura, best-effort) — si tu equipo ya documentaba fixes en Markdown antes de adoptar esta herramienta (título + metadata en bullets `**Campo:**` + secciones libres como "Problema", "Prompt para el agente", "Archivos modificados", "Validación", "Bitácora"), `apply-fix` puede encontrarlos y parsearlos igual que a un YAML, tolerando variaciones razonables de encabezado. `--mark-resolved`/`--mark-failed` actualiza el propio archivo `.md`, pero no reescribe índices con tablas complejas específicas de un proyecto — eso queda a cargo del agente.
 
 ---
 
@@ -280,13 +282,13 @@ Sí — es, de hecho, el caso de uso principal del motor `native`: Claude Code e
 Sí, siempre que ese agente pueda ejecutar un comando de shell y leer su salida. Adapta las instrucciones de `CLAUDE.md.example`/`AGENTS.md.example` al mecanismo de comandos personalizados de tu herramienta.
 
 **¿Qué pasa si mi equipo ya tenía fixes documentados en Markdown?**
-`exec-fix` los puede leer directamente (ver [Formatos de fix soportados](#formatos-de-fix-soportados)); no necesitas migrarlos a YAML para empezar a usar la herramienta, aunque `generate-fix` sigue produciendo YAML para los fixes nuevos.
+`apply-fix` los puede leer directamente (ver [Formatos de fix soportados](#formatos-de-fix-soportados)); no necesitas migrarlos a YAML para empezar a usar la herramienta, aunque `generate-fix` sigue produciendo YAML para los fixes nuevos.
 
 ---
 
 ## Contribuir
 
-Este repositorio es la fuente de verdad del flujo de trabajo de fixes — los cambios aquí se propagan (vía copia/vendorización) a los proyectos que lo instalan. Antes de modificar `exec-fix.py` o `generate-fix.py`:
+Este repositorio es la fuente de verdad del flujo de trabajo de fixes — los cambios aquí se propagan (vía copia/vendorización) a los proyectos que lo instalan. Antes de modificar `apply-fix.py` o `generate-fix.py`:
 
 - Mantén el motor `native` sin dependencias de un proveedor de IA específico — es el corazón de por qué esta herramienta es portátil.
 - Si agregas una integración nueva (otro motor, otro formato de fix), hazla opt-in y documenta el flag correspondiente en este README.

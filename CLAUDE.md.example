@@ -16,7 +16,7 @@ mkdir -p .claude/commands
 cp -r tools/fixes-agent/commands/* .claude/commands/
 ```
 
-This registers `/generate-fix`, `/exec-fix`, and `/import-context` directly
+This registers `/generate-fix`, `/apply-fix`, and `/import-context` directly
 in Claude Code's command menu. You can delete this section from CLAUDE.md
 once Option A is in place — it's redundant with the copied commands.
 
@@ -29,14 +29,11 @@ manually and runs the underlying scripts itself:
   ```bash
   ./tools/fixes-agent/generate-fix -m "<descripción>"
   ```
-* **Execute Fix**: `/exec-fix <clave>` → run:
+* **Apply/Execute Fix**: `/apply-fix <clave>` → run:
   ```bash
-  ./tools/fixes-agent/exec-fix <clave>
+  ./tools/fixes-agent/apply-fix <clave>
   ```
-* **Import History**: `/import-context <ruta>` → run:
-  ```bash
-  ./tools/fixes-agent/import-context "<ruta>"
-  ```
+* **Import History**: `/import-context <ruta>` → Do NOT execute any local terminal command. Perform the import intelligently using your LLM reasoning according to the command definition in `.claude/commands/import-context.md`.
 
 ### Engine model
 
@@ -48,13 +45,13 @@ its own tools (Read/Edit/Bash), then mark the result without invoking any
 model:
 
 ```bash
-./tools/fixes-agent/exec-fix <clave> --mark-resolved   # or --mark-failed
+./tools/fixes-agent/apply-fix <clave> --mark-resolved   # or --mark-failed
 ```
 
-`exec-fix` supports both `.yaml`/`.yml` fixes and legacy `.md` fixes
+`apply-fix` supports both `.yaml`/`.yml` fixes and legacy `.md` fixes
 (best-effort parser), useful if this project already documented fixes in
 Markdown before adopting this tool.
 
-Only add `--engine gemini` to `generate-fix`/`exec-fix` if the user
+Only add `--engine gemini` to `generate-fix`/`apply-fix` if the user
 explicitly asks to delegate the drafting/implementation to an autonomous
 Gemini/Antigravity agent (requires `GEMINI_API_KEY`, not always available).

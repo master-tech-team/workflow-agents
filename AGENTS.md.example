@@ -40,11 +40,11 @@ When the user types `/generate-fix <desc>` (or asks to generate a fix):
 * Only add `--engine gemini` if the user explicitly asks to delegate the
   drafting to an autonomous Gemini/Antigravity agent (requires `GEMINI_API_KEY`).
 
-### 2. `/exec-fix`
-When the user types `/exec-fix <key>` (or asks to execute/implement a fix):
+### 2. `/apply-fix`
+When the user types `/apply-fix <key>` (or asks to execute/implement a fix):
 * **Action**: Execute (default `native` engine — no external model call):
   ```bash
-  ./tools/fixes-agent/exec-fix <key>
+  ./tools/fixes-agent/apply-fix <key>
   ```
 * **Flow**: The script prints an implementation brief (context, mechanical
   steps, verification plan, `can_modify`/`cannot_modify`) — it does NOT
@@ -55,7 +55,7 @@ When the user types `/exec-fix <key>` (or asks to execute/implement a fix):
   fixes in Markdown before adopting this tool.
 * Once done, mark the result (no model call involved):
   ```bash
-  ./tools/fixes-agent/exec-fix <key> --mark-resolved   # or --mark-failed
+  ./tools/fixes-agent/apply-fix <key> --mark-resolved   # or --mark-failed
   ```
 * Only add `--engine gemini` if the user explicitly asks to delegate
   implementation to an autonomous Gemini/Antigravity agent (requires
@@ -64,9 +64,4 @@ When the user types `/exec-fix <key>` (or asks to execute/implement a fix):
 
 ### 3. `/import-context`
 When the user types `/import-context <path>`:
-* **Action**: Execute:
-  ```bash
-  ./tools/fixes-agent/import-context "<path>"
-  ```
-* **Flow**: Run the command and report the summary of imported fixes. This
-  script never calls any model — it only copies files and updates the index.
+* **Action**: Do NOT execute any local terminal command. Read the legacy fixes from the source directory `<path>` and migrate them intelligently using your LLM context following the detailed instructions in `.agents/skills/import-context/SKILL.md`.
