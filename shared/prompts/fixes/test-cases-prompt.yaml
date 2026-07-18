@@ -1,0 +1,51 @@
+name: test-cases
+description: "Identifica un proyecto/módulo del espacio de trabajo por su nombre, escanea su código fuente y genera/extrae los casos de uso principales y de borde para que los testers los validen."
+inputs:
+  project_name:
+    type: string
+    description: "Nombre del proyecto, módulo o carpeta del espacio de trabajo (ej: frontend, backend)"
+    required: true
+  output_path:
+    type: string
+    description: "Ruta base para los resultados. Por defecto: .ia/results/tests"
+    required: false
+
+instructions: |
+  Sigue estos pasos detallados para extraer y documentar los casos de uso para los testers:
+
+  1. **Inicialización**:
+     - Determina el nombre del proyecto (`project_name`) y la ruta del proyecto.
+     - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/tests`).
+     - Para encontrar la ruta real del proyecto:
+       - Si existe `fixes-config.yaml` en la raíz del espacio de trabajo, lee la sección `projects` y busca una entrada cuyo `name` coincida con `project_name`. Si existe, usa su `path`.
+       - Si no existe `fixes-config.yaml` o no hay coincidencia, busca en el directorio actual carpetas que coincidan con `project_name` o subcarpetas comunes (ej. `apps/<project_name>`, `packages/<project_name>`, `frontend`, `backend`, `src`, etc.).
+       - Si no encuentras el proyecto, muestra un mensaje de error listando las carpetas detectadas en la raíz para orientar al desarrollador.
+
+  2. **Escanear el Código del Proyecto**:
+     - Analiza el contenido del directorio del proyecto para deducir su funcionalidad.
+     - Inspecciona archivos clave:
+       - Enrutadores y controladores (ej: `routes.ts`, `app-routing.module.ts`, `index.js`, controllers, API routes) para mapear endpoints y flujos.
+       - Vistas y componentes principales (ej: `pages/`, `components/`, `views/`).
+       - Archivos de pruebas existentes (ej: `*.test.tsx`, `*.spec.ts`, `*.cy.ts`) que a menudo describen flujos de usuario explícitos.
+       - Archivos de configuración o documentación técnica en la carpeta.
+
+  3. **Identificar Casos de Uso**:
+     - Deduce los flujos y acciones del usuario o del sistema (caminos felices, límites y flujos de error).
+     - Diseña casos de uso detallados para los testers. Cada caso de uso debe incluir:
+       - **ID del Caso de Uso**: Formato `CU-<PROJECT_NAME>-<NúmeroSecuencial>` (ej: `CU-FRONTEND-001`).
+       - **Nombre**: Título descriptivo.
+       - **Módulo / Componente**: Ruta o sección afectada.
+       - **Descripción**: Propósito y contexto.
+       - **Precondiciones**: Estado requerido para iniciar la prueba.
+       - **Pasos de Prueba**: Acciones detalladas secuenciales.
+       - **Resultado Esperado**: Comportamiento correcto esperado.
+       - **Casos de Borde / Errores a verificar**: Validaciones límites, campos vacíos, entradas inválidas, etc.
+
+  4. **Guardar el Reporte de Casos de Uso**:
+     - Asegúrate de que exista la carpeta `.ia/results/tests/<project_name>/`. Si no existe, créala.
+     - Si el archivo `.ia/results/tests/<project_name>/casos-uso-testers.md` no existe, cópialo de la plantilla `.ia/shared/fixes/templates/casos-uso-testers.md` si está disponible, o inicialízalo con esa estructura.
+     - Escribe o actualiza los casos de uso extraídos en `.ia/results/tests/<project_name>/casos-uso-testers.md`. Asegúrate de reemplazar `{{PROJECT}}` con el nombre del proyecto.
+
+  5. **Respuesta final**:
+     - Presenta al usuario un resumen detallado y amigable de los casos de uso extraídos en formato Markdown legible en el chat.
+     - Informa sobre la ruta exacta del archivo Markdown generado para que los testers puedan acceder a él directamente.

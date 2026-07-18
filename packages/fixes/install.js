@@ -27,9 +27,11 @@ const dirsToCreate = [
   path.join(iaDir, 'shared', 'fixes'),
   path.join(iaDir, 'shared', 'fixes', 'templates'),
   path.join(iaDir, 'results', 'fixes'),
+  path.join(iaDir, 'results', 'tests'),
   path.join(agentDir, 'skills', 'generate-fix'),
   path.join(agentDir, 'skills', 'apply-fix'),
   path.join(agentDir, 'skills', 'import-context'),
+  path.join(agentDir, 'skills', 'test-cases'),
   path.join(agentDir, 'commands')
 ];
 
@@ -43,7 +45,8 @@ dirsToCreate.forEach(dir => {
 const prompts = [
   'generate-fix-prompt.yaml',
   'apply-fix-prompt.yaml',
-  'import-context-prompt.yaml'
+  'import-context-prompt.yaml',
+  'test-cases-prompt.yaml'
 ];
 
 prompts.forEach(prompt => {
@@ -62,7 +65,8 @@ const templates = [
   'ejecuciones.md',
   'ejecuciones.yaml',
   'impacto-documentacion-funcional.md',
-  'impacto-documentacion-funcional.yaml'
+  'impacto-documentacion-funcional.yaml',
+  'casos-uso-testers.md'
 ];
 
 templates.forEach(template => {
@@ -102,6 +106,11 @@ const skillDefinitions = {
     name: 'import-context',
     description: 'Escanea un directorio legacy de fixes, los migra al nuevo formato hash-fecha-slug, los copia a la estructura de resultados, actualiza el índice y realiza la limpieza',
     promptFile: 'import-context-prompt.yaml'
+  },
+  'test-cases': {
+    name: 'test-cases',
+    description: 'Identifica un proyecto/módulo del espacio de trabajo por su nombre, escanea su código fuente y genera/extrae los casos de uso principales y de borde para que los testers los validen',
+    promptFile: 'test-cases-prompt.yaml'
   }
 };
 
@@ -136,7 +145,8 @@ Para ejecutar esta skill, debes leer y seguir estrictamente las instrucciones de
 const commands = [
   'generate-fix.md',
   'apply-fix.md',
-  'import-context.md'
+  'import-context.md',
+  'test-cases.md'
 ];
 
 commands.forEach(cmd => {
@@ -170,6 +180,7 @@ Este índice describe las skills de fixes disponibles para el agente de IA en es
 1. **[generate-fix](skills/generate-fix/SKILL.md)**: Analiza el problema, identifica o crea el scope del código, y genera un borrador de fix en YAML bajo la carpeta del scope en estado \`pending\`.
 2. **[apply-fix](skills/apply-fix/SKILL.md)**: Lee un fix por clave/hash, aplica los cambios de código, ejecuta las pruebas de validación, y si todo sale bien, lo mueve a \`implemented\` y registra la ejecución.
 3. **[import-context](skills/import-context/SKILL.md)**: Importa y migra fixes legados de otra carpeta al nuevo formato de forma inteligente.
+4. **[test-cases](skills/test-cases/SKILL.md)**: Identifica un proyecto por su nombre, escanea su código fuente y genera/extrae los casos de uso para los testers en Markdown.
 
 ---
 
@@ -178,6 +189,7 @@ Este índice describe las skills de fixes disponibles para el agente de IA en es
 - **Configuración y Prompts Compartidos**: \`${path.relative(projectRoot, path.join(iaDir, 'shared', 'fixes'))}\`
 - **Plantillas Autocontenidas**: \`${path.relative(projectRoot, path.join(iaDir, 'shared', 'fixes', 'templates'))}\`
 - **Resultados de Fixes**: \`${path.relative(projectRoot, path.join(iaDir, 'results', 'fixes'))}\`
+- **Resultados de Casos de Uso**: \`${path.relative(projectRoot, path.join(iaDir, 'results', 'tests'))}\`
 `;
 
 fs.writeFileSync(indexDest, indexContent, 'utf-8');

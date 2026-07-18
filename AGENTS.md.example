@@ -28,3 +28,10 @@ Cuando se invocan las skills o comandos equivalentes, el agente debe leer el pro
 - **Acción**: Lee las instrucciones detalladas en:
   `[.ia/shared/fixes/import-context-prompt.yaml](file:///.ia/shared/fixes/import-context-prompt.yaml)`
 - **Ejecución**: Escanea los archivos de fixes antiguos en la `<ruta>` provista, los migra al formato unificado de YAMLs del proyecto, actualiza el índice general, crea el reporte de importación y elimina la carpeta de origen para evitar duplicados.
+
+### 4. `/test-cases <proyecto>` (o la skill `test-cases`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/test-cases-prompt.yaml](file:///.ia/shared/fixes/test-cases-prompt.yaml)`
+- **Ejecución**: Localiza el proyecto indicado, analiza su estructura y código fuente (vistas, controladores, endpoints y pruebas), e identifica los casos de uso principales, flujos normales y escenarios de borde. Genera y guarda un reporte detallado en Markdown en `.ia/results/tests/<proyecto>/casos-uso-testers.md` y muestra los resultados estructurados en el chat.
+
+

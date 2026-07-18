@@ -4,7 +4,7 @@ Este proyecto utiliza el flujo de trabajo unificado de **Skills-Fixes** para ges
 
 ## Registro de Comandos en Claude Code
 
-Para habilitar los comandos rápidos `/generate-fix`, `/apply-fix` y `/import-context` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:
+Para habilitar los comandos rápidos `/generate-fix`, `/apply-fix`, `/import-context` y `/test-cases` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:
 
 ```bash
 mkdir -p .claude/commands
@@ -27,3 +27,7 @@ Al ejecutar cualquiera de las acciones, debes leer los prompts base en formato Y
 
 - **Importar Historial (`/import-context <ruta>`)**: Lee y sigue las instrucciones de:
   `[.ia/shared/fixes/import-context-prompt.yaml](file:///.ia/shared/fixes/import-context-prompt.yaml)`
+
+- **Generar Casos de Uso (`/test-cases <proyecto>`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/test-cases-prompt.yaml](file:///.ia/shared/fixes/test-cases-prompt.yaml)`
+

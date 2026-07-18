@@ -19,6 +19,7 @@ Mantenido por **[Master Tech Team](https://mastertechteam.com)**.
   - [1. Importar Contexto Histórico (`import-context`)](#1-importar-contexto-histórico-import-context)
   - [2. Diseño de la Solución Técnica (`generate-fix`)](#2-diseño-de-la-solución-técnica-generate-fix)
   - [3. Programación y Validación (`apply-fix`)](#3-programación-y-validación-apply-fix)
+  - [4. Casos de Uso para Testers (`test-cases`)](#4-casos-de-uso-para-testers-test-cases)
 - [Esquema YAML de los Fixes](#esquema-yaml-de-los-fixes)
 - [Modelo de Seguridad](#modelo-de-seguridad)
 - [Licencia y Propiedad](#licencia-y-propiedad)
@@ -72,12 +73,11 @@ El script copiará los prompts base, las plantillas autocontenidas y generará l
 
 ### Método 2: Instalación Manual
 
-Si prefieres tener control completo sobre los archivos copiados:
-
 1. Crea las subcarpetas de los adaptadores de skill y comandos bajo el directorio de tu agente (ej. `.agents`):
    - `.agents/skills/generate-fix/SKILL.md`
    - `.agents/skills/apply-fix/SKILL.md`
    - `.agents/skills/import-context/SKILL.md`
+   - `.agents/skills/test-cases/SKILL.md`
    - `.agents/commands/` (para los comandos markdown de Claude Code)
    - `.agents/00-index.md`
 
@@ -85,6 +85,7 @@ Si prefieres tener control completo sobre los archivos copiados:
    - `.ia/shared/fixes/generate-fix-prompt.yaml`
    - `.ia/shared/fixes/apply-fix-prompt.yaml`
    - `.ia/shared/fixes/import-context-prompt.yaml`
+   - `.ia/shared/fixes/test-cases-prompt.yaml`
    - Copia también el contenido de `shared/templates/results/*` a `.ia/shared/fixes/templates/`.
 
 3. Actualiza manualmente las referencias a las rutas de archivos dentro de los `SKILL.md` y de los archivos de comandos para que apunten a las ubicaciones reales de los archivos en tu proyecto.
@@ -102,11 +103,13 @@ mi-proyecto/
 |   |-- commands/                    <-- Comandos nativos para Claude Code
 |   |   |-- generate-fix.md
 |   |   |-- apply-fix.md
-|   |   `-- import-context.md
+|   |   |-- import-context.md
+|   |   `-- test-cases.md
 |   `-- skills/                      <-- Adaptadores de Skill para Antigravity / Cursor
 |       |-- generate-fix/SKILL.md
 |       |-- apply-fix/SKILL.md
-|       `-- import-context/SKILL.md
+|       |-- import-context/SKILL.md
+|       `-- test-cases/SKILL.md
 |
 |-- .ia/                             <-- Carpeta unificada de IA y configuraciones
 |   |-- shared/                      <-- Fuente de verdad compartida (solo lectura para ejecución)
@@ -114,23 +117,28 @@ mi-proyecto/
 |   |       |-- generate-fix-prompt.yaml
 |   |       |-- apply-fix-prompt.yaml
 |   |       |-- import-context-prompt.yaml
+|   |       |-- test-cases-prompt.yaml
 |   |       `-- templates/           <-- Plantillas que se copian a cada scope real
 |   |           |-- ejecuciones.md
 |   |           |-- ejecuciones.yaml
 |   |           |-- impacto-documentacion-funcional.md
-|   |           `-- impacto-documentacion-funcional.yaml
+|   |           |-- impacto-documentacion-funcional.yaml
+|   |           `-- casos-uso-testers.md
 |   |
 |   `-- results/                     <-- Carpeta de salida editable con el historial real del proyecto
-|       `-- fixes/
-|           |-- 00-indice.md         <-- Índice local de todos los fixes del proyecto
-|           |-- import-report-*.yaml <-- Reportes de importaciones realizadas
-|           `-- <scope>/             <-- Una subcarpeta por módulo afectado (ej: checkout, auth)
-|               |-- ejecuciones.md   <-- Log local de ejecuciones de este modulo
-|               |-- impacto-documentacion-funcional.md
-|               `-- pending/         <-- Fixes diseñados pero pendientes de implementar
-|                   `-- FX-YYYYMMDD-HHMM-hash-slug.yaml
-|               `-- implemented/     <-- Fixes aplicados con éxito en la base de código
-|                   `-- FX-YYYYMMDD-HHMM-hash-slug.yaml
+|       |-- fixes/
+|       |   |-- 00-indice.md         <-- Índice local de todos los fixes del proyecto
+|       |   |-- import-report-*.yaml <-- Reportes de importaciones realizadas
+|       |   `-- <scope>/             <-- Una subcarpeta por módulo afectado (ej: checkout, auth)
+|       |       |-- ejecuciones.md   <-- Log local de ejecuciones de este modulo
+|       |       |-- impacto-documentacion-funcional.md
+|       |       `-- pending/         <-- Fixes diseñados pero pendientes de implementar
+|       |           `-- FX-YYYYMMDD-HHMM-hash-slug.yaml
+|       |       `-- implemented/     <-- Fixes aplicados con éxito en la base de código
+|       |           `-- FX-YYYYMMDD-HHMM-hash-slug.yaml
+|       `-- tests/                   <-- Resultados de pruebas y casos de uso
+|           `-- <proyecto>/          <-- Una subcarpeta por proyecto/módulo
+|               `-- casos-uso-testers.md <-- Relación de casos de uso para los testers
 |
 `-- packages/fixes/                  <-- Paquete del instalador
 ```
@@ -139,13 +147,14 @@ mi-proyecto/
 
 ## Ciclo de Vida y Skills Disponibles
 
-El flujo de trabajo estándar consta de tres comandos ejecutados en el chat de tu agente:
+El flujo de trabajo estándar consta de tres comandos principales de fixes y uno de análisis de pruebas, ejecutados en el chat de tu agente:
 
 ```mermaid
 graph TD
     A[Fixes antiguos/legados] -->|/import-context| B[Migración e indexado de historial]
     C[Reporte de bug / refactor] -->|/generate-fix| D[Crear YAML de Fix en pending y actualizar índice]
     D -->|/apply-fix| E[Escribir código, validar tests y mover a implemented]
+    F[Código y Funciones] -->|/test-cases| G[Generar casos de uso para testers]
 ```
 
 ### 1. Importar Contexto Histórico (`import-context`)
@@ -162,6 +171,11 @@ Cuando se reporta un nuevo problema o requerimiento técnico:
 Cuando el desarrollador da luz verde para codificar la solución:
 - **Comando**: `/apply-fix <hash_o_ID_del_fix>`
 - **Acción**: La IA lee el archivo YAML correspondiente bajo `pending/`, revisa los archivos que tiene permitido modificar (`scope.affected_paths`), escribe los cambios de código correspondientes en tu editor, ejecuta las pruebas y comandos de compilación indicados en `validation.commands`, actualiza el estado del YAML a `"implemented"` llenando los campos de la rama, commit y metadatos de validación, mueve el archivo YAML a `implemented/`, actualiza el índice `00-indice.md` y registra la ejecución en la bitácora local del módulo.
+
+### 4. Casos de Uso para Testers (`test-cases`)
+Cuando se necesita extraer u obtener los casos de uso para verificar la calidad de un módulo/proyecto específico:
+- **Comando**: `/test-cases <nombre_del_proyecto>`
+- **Acción**: La IA localiza el proyecto indicado (usando `fixes-config.yaml` o buscando carpetas), analiza su estructura y código fuente (vistas, controladores, endpoints y archivos de prueba), e identifica los casos de uso principales, flujos normales y escenarios de borde. Genera y guarda un reporte detallado en Markdown en `.ia/results/tests/<proyecto>/casos-uso-testers.md` y muestra los resultados estructurados en el chat.
 
 ---
 
