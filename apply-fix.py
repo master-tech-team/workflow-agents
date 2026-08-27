@@ -127,6 +127,45 @@ def load_fix_data(fix_path):
         return parse_md_fix(fix_path)
     raise ValueError(f"Formato de fix no soportado: {fix_path.suffix}")
 
+def is_test_file_for_allowed_path(path_val, allowed_paths):
+    """
+    Determina si un archivo de destino de escritura parece ser un archivo de prueba
+    para alguno de los archivos permitidos en scope.affected_paths.
+    """
+    path_val = os.path.abspath(path_val)
+    path_name = os.path.basename(path_val).lower()
+    
+    # 1. Comprobar si parece un archivo de pruebas por su nombre o ruta
+    is_test_candidate = (
+        "test" in path_name or 
+        "spec" in path_name or 
+        "tests" in path_val.replace("\\", "/").split("/") or
+        "test" in path_val.replace("\\", "/").split("/")
+    )
+    if not is_test_candidate:
+        return False
+        
+    # 2. Extraer nombre base limpio del archivo de prueba (ej: test_user.py -> user, user.test.js -> user)
+    clean_test = re.sub(r'^(test[_-]|test|spec)', '', path_name)
+    clean_test = re.sub(r'\.(test|spec)\.[a-zA-Z0-9]+$', '', clean_test)
+    clean_test = re.sub(r'\.[a-zA-Z0-9]+$', '', clean_test)
+    clean_test = clean_test.strip("_-")
+    
+    if not clean_test:
+        return False
+
+    for allow in allowed_paths:
+        allow_name = os.path.basename(allow).lower()
+        clean_allow = re.sub(r'\.[a-zA-Z0-9]+$', '', allow_name)
+        if not clean_allow:
+            continue
+            
+        # Coincidencia si el nombre base limpio de uno está en el otro
+        if clean_allow in clean_test or clean_test in clean_allow:
+            return True
+            
+    return False
+
 def update_yaml_status_and_record(yaml_path, new_status="implemented", modified_files=None, validations=None, notes=None):
     try:
         with open(yaml_path, "r", encoding="utf-8") as f:
@@ -147,10 +186,42 @@ def update_yaml_status_and_record(yaml_path, new_status="implemented", modified_
         except Exception:
             record["commit_hash"] = "unknown"
 
-        record["modified_files"] = modified_files or []
-        record["validations_run"] = validations or []
+        # Si se proveen archivos modificados, usarlos. Si no, conservar existentes o detectarlos mediante git status
+        if modified_files is not None:
+            record["modified_files"] = modified_files
+        elif not record.get("modified_files"):
+            git_modified = []
+            try:
+                res = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
+                for line in res.stdout.splitlines():
+                    if len(line) > 3:
+                        state = line[:2]
+                        file_path = line[3:].strip()
+                        if any(c in state for c in ["M", "A", "R", "?"]):
+                            if os.path.isfile(file_path):
+                                git_modified.append(file_path)
+            except Exception:
+                pass
+            record["modified_files"] = git_modified
+
+        # Conservar o actualizar validaciones ejecutadas
+        if validations is not None:
+            record["validations_run"] = validations
+        elif "validations_run" not in record:
+            record["validations_run"] = []
+
         record["result"] = "success" if new_status == "implemented" else "failed"
-        record["notes"] = notes or "Implementado vía apply-fix"
+
+        # Conservar o actualizar notas de implementación
+        has_tests = any("test" in os.path.basename(f).lower() or "spec" in os.path.basename(f).lower() for f in record.get("modified_files", []))
+        default_note = "Implementado vía apply-fix"
+        if has_tests:
+            default_note += " (se incluyeron pruebas unitarias)"
+
+        if notes is not None:
+            record["notes"] = notes
+        elif not record.get("notes") or record.get("notes") == "Implementado vía apply-fix":
+            record["notes"] = default_note
 
         data["implementation_record"] = record
 
@@ -253,8 +324,15 @@ def print_native_briefing(fix_key, fix_data):
     for cmd in commands:
         print(f"- {cmd}")
 
+    print("\n--- PRUEBAS UNITARIAS Y DOCUMENTACIÓN DE CONTEXTO ---")
+    print("1. Identifica todos los archivos de código fuente modificados.")
+    print("2. Localiza o crea el archivo de pruebas unitarias correspondiente (ej. `nombre_archivo.test.ext`, `nombre_archivo.spec.ext`, `test_nombre_archivo.ext`, o en carpetas `test/`/`tests/`).")
+    print("3. Si no existe, créalo con pruebas básicas de correctitud. Si ya existe, actualízalo agregando casos de prueba que cubran la nueva lógica, flujos alternativos y escenarios de error.")
+    print("4. Documenta estas pruebas con comentarios explicando los nuevos casos de prueba y enlázalos al ID de fix para contexto futuro.")
+    print("5. Obligatorio: Ejecuta las pruebas unitarias inmediatamente después de crearlas/actualizarlas y verifica que todo esté correcto y pase sin problemas (que todo esté 'cool').")
+
     print("\n--- REGLAS DE SEGURIDAD ---")
-    print("SOLO puedes modificar estos archivos:")
+    print("SOLO puedes modificar estos archivos y sus correspondientes archivos de prueba:")
     for f in can_modify:
         print(f"  - {f}")
     if cannot_modify:
@@ -262,7 +340,7 @@ def print_native_briefing(fix_key, fix_data):
         for f in cannot_modify:
             print(f"  - {f}")
 
-    print(f"\nCuando termines de implementar y verificar el fix, marca su estado ejecutando:")
+    print(f"\nCuando termines de implementar, crear/actualizar pruebas y verificar el fix, marca su estado ejecutando:")
     print(f"  ./tools/fixes-agent/apply-fix {fix_key} --mark-resolved")
     print("(o --mark-failed si no se pudo completar el fix).\n")
 
@@ -300,6 +378,8 @@ async def run_gemini_engine(fix_data, can_modify, cannot_modify, allow_commands)
         for allow in can_modify_abs:
             if abs_path == allow or abs_path.startswith(allow + os.sep):
                 return False
+        if is_test_file_for_allowed_path(abs_path, can_modify_abs):
+            return False
         return True
 
     write_tools = ["create_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]
@@ -325,8 +405,16 @@ async def run_gemini_engine(fix_data, can_modify, cannot_modify, allow_commands)
     --- PLAN DE VERIFICACIÓN ---
     {commands}
 
+    --- PRUEBAS UNITARIAS Y DOCUMENTACIÓN DE CONTEXTO ---
+    1. Identifica todos los archivos de código fuente modificados para implementar el fix.
+    2. Localiza o crea el archivo de pruebas unitarias correspondiente (ej. `nombre_archivo.test.ext`, `nombre_archivo.spec.ext`, `test_nombre_archivo.ext`, o en carpetas `test/`/`tests/`). Si no existe, créalo con pruebas básicas de correctitud.
+    3. Si ya existe, actualízalo agregando casos de prueba que cubran la nueva lógica, flujos alternativos y escenarios de error relacionados con este fix.
+    4. Añade comentarios explícitos en el código de prueba explicando el propósito de los nuevos casos de prueba y enlázalos al ID de fix ({fix_data.get('fix_id', 'el fix')}) para contexto futuro.
+    5. Obligatorio: Ejecuta las pruebas unitarias inmediatamente después de crearlas/actualizarlas y verifica que todo esté correcto y pase sin problemas (que todo esté cool).
+    6. Asegúrate de incluir los archivos de prueba creados o modificados en la lista de archivos modificados.
+
     REGLAS DE SEGURIDAD CRÍTICAS:
-    1. Solo tienes permitido modificar los archivos listados en `can_modify`.
+    1. Solo tienes permitido modificar los archivos listados en `can_modify` y sus correspondientes archivos de pruebas unitarias.
     2. Cualquier intento de modificar otros archivos será bloqueado por políticas de seguridad del SDK.
     """
 
@@ -394,18 +482,7 @@ def main():
 
     if args.mark_resolved or args.mark_failed:
         new_status = "implemented" if args.mark_resolved else "failed"
-        
-        # Obtener los archivos modificados a partir de git status o entrada
-        modified = []
-        try:
-            res = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
-            for line in res.stdout.splitlines():
-                if line.startswith(" M ") or line.startswith("M "):
-                    modified.append(line.split()[-1])
-        except Exception:
-            pass
-
-        update_yaml_status_and_record(yaml_path, new_status, modified_files=modified)
+        update_yaml_status_and_record(yaml_path, new_status, modified_files=None)
         
         # Mover archivo de pending a implemented/failed
         new_path = yaml_path

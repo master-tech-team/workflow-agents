@@ -30,12 +30,23 @@ instructions: |
      - Implementa los cambios descritos en los pasos de implementación.
      - **Regla de Seguridad**: Solo puedes modificar los archivos indicados en `scope.affected_paths`. Si necesitas modificar cualquier otro, detén la ejecución e informa.
 
-  4. **Verificación técnica**:
-     - Ejecuta secuencialmente los comandos listados en `validation.commands` en la terminal (ej: `npm run test`, `npm run build`, etc.).
+  4. **Actualización y Creación de Pruebas Unitarias**:
+     - Identifica todos los archivos de código fuente que modificaste para implementar el fix (omitiendo archivos de configuración, documentación y pruebas).
+     - Para cada archivo de código fuente modificado, localiza su archivo de pruebas unitarias correspondiente en la estructura del proyecto (ej: `nombre_archivo.test.ext`, `nombre_archivo.spec.ext`, `test_nombre_archivo.ext`, o dentro de un directorio `test/` o `tests/`).
+     - **Si no existe un archivo de pruebas unitarias para ese archivo**, créalo con la estructura adecuada según el framework y lenguaje del proyecto, incluyendo pruebas básicas del comportamiento general.
+     - **Si ya existe**, actualízalo agregando casos de prueba que cubran la nueva lógica, flujos alternativos, valores límite y escenarios de error relacionados con el fix.
+     - Documenta estas pruebas para contexto futuro: añade comentarios explícitos en el código de prueba explicando el propósito de los nuevos casos de prueba y enlázalos al ID del fix (ej. `FX-XXXXXX`).
+     - **Obligatorio**: Inmediatamente después de crear o actualizar las pruebas unitarias, ejecútalas en la terminal y verifica que todo esté correcto y pase sin errores (que todo esté 'cool') antes de proceder a la verificación del proyecto general.
+     - Asegúrate de que las pruebas unitarias creadas o modificadas se agreguen a la lista de archivos modificados (`modified_files`).
+
+  5. **Verificación técnica**:
+     - Ejecuta secuencialmente los comandos de pruebas y validación (incluyendo las nuevas pruebas unitarias) en la terminal (ej: `npm run test`, `pytest`, `npm run build`, etc. o los listados en `validation.commands`).
      - Realiza los chequeos manuales indicados en `validation.manual_checks`.
+     - Verifica que todas las pruebas (tanto las nuevas como las existentes) pasen correctamente sin errores (resultado exitoso).
+     - Si alguna prueba falla, corrige el código o la prueba según sea necesario antes de continuar.
      - Registra si todas las validaciones pasaron con éxito.
 
-  5. **Actualización de Archivos y Metadatos**:
+  6. **Actualización de Archivos y Metadatos**:
      Si las validaciones pasaron con éxito:
      - Edita el archivo YAML del fix:
        - Cambia `status` a `"implemented"`.
@@ -44,10 +55,10 @@ instructions: |
          - `implemented_by`: Tu nombre de agente o el usuario de git.
          - `git_branch`: Nombre de la rama git actual.
          - `commit_hash`: Hash del commit actual o "local-changes" si no se ha commiteado.
-         - `modified_files`: Lista de archivos modificados durante la ejecución.
-         - `validations_run`: Lista de comandos de validación ejecutados.
+         - `modified_files`: Lista de archivos modificados durante la ejecución (debe incluir el código fuente y los archivos de pruebas unitarias creados o modificados).
+         - `validations_run`: Lista de comandos de validación y pruebas ejecutados.
          - `result`: `"success"`
-         - `notes`: Breve comentario de lo realizado.
+         - `notes`: Comentario detallado de lo realizado, incluyendo explícitamente qué pruebas unitarias se crearon/actualizaron y sus resultados.
      - Mueve el archivo YAML:
        - De: `.ia/results/fixes/<proyecto>/pending/<nombre_archivo>.yaml`
        - A: `.ia/results/fixes/<proyecto>/implemented/<nombre_archivo>.yaml`
@@ -55,7 +66,7 @@ instructions: |
      - Actualiza el índice `.ia/results/fixes/00-indice.md`:
        - Cambia el estado del fix de `pending` a `implemented` en la tabla de fixes.
      - Registra la ejecución en la bitácora de ejecuciones `.ia/results/fixes/<proyecto>/ejecuciones.md`:
-       - Agrega una nueva fila al principio (o al final) de la tabla de historial con la fecha/hora, ID de fix, estado `implemented`, autor, archivos modificados y resultado de las pruebas.
+       - Agrega una nueva fila al principio (o al final) de la tabla de historial con la fecha/hora, ID de fix, estado `implemented`, autor, archivos modificados y resultado de las pruebas unitarias y validaciones.
 
   6. **Evaluación de Impacto en Documentación Funcional**:
      - Al finalizar la implementación, evalúa si los cambios realizados en el código impactan, modifican o desalinean de alguna manera la documentación funcional existente del proyecto (ubicada típicamente en carpetas como `docs/descubrimiento-funcional/`, `docs/ajustes-funcionales/` o el directorio `docs/`).
