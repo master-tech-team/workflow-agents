@@ -11,9 +11,10 @@ console.log('==================================================\n');
 const agentDirArg = process.argv[2] || '.agents';
 const iaDirArg = process.argv[3] || '.ia';
 
-const projectRoot = path.resolve(__dirname, '../..');
-const agentDir = path.resolve(projectRoot, agentDirArg);
-const iaDir = path.resolve(projectRoot, iaDirArg);
+const sourceRoot = path.resolve(__dirname, '../..');
+const agentDir = path.isAbsolute(agentDirArg) ? agentDirArg : path.resolve(sourceRoot, agentDirArg);
+const iaDir = path.isAbsolute(iaDirArg) ? iaDirArg : path.resolve(sourceRoot, iaDirArg);
+const projectRoot = path.isAbsolute(agentDirArg) ? path.dirname(agentDir) : sourceRoot;
 
 // Rutas de origen relativas al script
 const packageDir = __dirname;
