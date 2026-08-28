@@ -29,6 +29,7 @@ instructions: |
   3. **Codificación de la Solución**:
      - Implementa los cambios descritos en los pasos de implementación.
      - **Regla de Seguridad**: Solo puedes modificar los archivos indicados en `scope.affected_paths`. Si necesitas modificar cualquier otro, detén la ejecución e informa.
+     - **Regla de Despliegue**: Si durante la implementación se crea algún nuevo elemento que se tenga que desplegar (por ejemplo, una nueva Edge Function o un nuevo proyecto/frontend), debe agregarse al archivo `.ia/results/scripts/build-all.js` (ubicado dentro de la carpeta `.ia` de los archivos generados). Antes de crear o actualizar dicho archivo, **debes leer las reglas de formato y la plantilla base** en `.ia/results/scripts/build-all.md` (o en la plantilla de herramientas `.ia/shared/fixes/templates/build-all.md` si no existiera en el repositorio de destino). Este archivo y su documentación complementaria son excepciones a la regla de seguridad y está permitido modificarlos/crearlos.
 
   4. **Actualización y Creación de Pruebas Unitarias**:
      - Identifica todos los archivos de código fuente que modificaste para implementar el fix (omitiendo archivos de configuración, documentación y pruebas).
@@ -68,7 +69,7 @@ instructions: |
      - Registra la ejecución en la bitácora de ejecuciones `.ia/results/fixes/<proyecto>/ejecuciones.md`:
        - Agrega una nueva fila al principio (o al final) de la tabla de historial con la fecha/hora, ID de fix, estado `implemented`, autor, archivos modificados y resultado de las pruebas unitarias y validaciones.
 
-  6. **Evaluación de Impacto en Documentación Funcional**:
+  7. **Evaluación de Impacto en Documentación Funcional**:
      - Al finalizar la implementación, evalúa si los cambios realizados en el código impactan, modifican o desalinean de alguna manera la documentación funcional existente del proyecto (ubicada típicamente en carpetas como `docs/descubrimiento-funcional/`, `docs/ajustes-funcionales/` o el directorio `docs/`).
      - Si hay un impacto o desalineación:
        - Ejecuta la skill o comando `/generate-fix` (o la herramienta/script equivalente) para el mismo proyecto/componente.
@@ -86,7 +87,7 @@ instructions: |
            - `validation.manual_checks`: Listar verificaciones de coherencia y claridad en la documentación modificada.
          - Actualiza la entrada correspondiente en el índice `.ia/results/fixes/00-indice.md` y `.ia/results/fixes/00-index.yaml` para asegurar que el título coincida con la personalización.
 
-  7. **Respuesta final**:
+  8. **Respuesta final**:
      - Presenta un informe de finalización detallado al desarrollador.
      - Indica los archivos modificados, los comandos ejecutados exitosamente, y la nueva ubicación del archivo de fix.
      - Si se generó un nuevo fix de alineación de documentación funcional, menciónalo explícitamente en el informe.

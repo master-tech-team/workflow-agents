@@ -372,6 +372,11 @@ async def run_gemini_engine(fix_data, can_modify, cannot_modify, allow_commands)
             return True
 
         abs_path = os.path.abspath(path_val)
+        # Excepción especial para scripts de build/despliegue (permitido crear/modificar en .ia/results/scripts/ para registrar nuevos elementos a desplegar)
+        target_dir = os.path.abspath(os.path.join(workspace_root, ".ia/results/scripts"))
+        if abs_path == target_dir or abs_path.startswith(target_dir + os.sep):
+            return False
+
         for block in cannot_modify_abs:
             if abs_path == block or abs_path.startswith(block + os.sep):
                 return True
@@ -413,8 +418,11 @@ async def run_gemini_engine(fix_data, can_modify, cannot_modify, allow_commands)
     5. Obligatorio: Ejecuta las pruebas unitarias inmediatamente después de crearlas/actualizarlas y verifica que todo esté correcto y pase sin problemas (que todo esté cool).
     6. Asegúrate de incluir los archivos de prueba creados o modificados en la lista de archivos modificados.
 
+    --- REGLAS DE DESPLIEGUE ---
+    Si durante la implementación se crea algún nuevo elemento que se tenga que desplegar (por ejemplo, una nueva Edge Function o un nuevo proyecto/frontend), debe agregarse al archivo `.ia/results/scripts/build-all.js` (ubicado dentro de la carpeta `.ia` de los archivos generados). Antes de crear o actualizar dicho archivo, **debes leer las reglas de formato y la plantilla base** en `.ia/results/scripts/build-all.md` (o en la plantilla de herramientas `.ia/shared/fixes/templates/build-all.md` si no existiera en el repositorio de destino). Este archivo y su documentación complementaria son excepciones a la regla de seguridad y está permitido modificarlos/crearlos.
+
     REGLAS DE SEGURIDAD CRÍTICAS:
-    1. Solo tienes permitido modificar los archivos listados en `can_modify` y sus correspondientes archivos de pruebas unitarias.
+    1. Solo tienes permitido modificar los archivos listados en `can_modify` y sus correspondientes archivos de pruebas unitarias (con la excepción de cualquier archivo bajo `.ia/results/scripts/` para registrar nuevos elementos desplegables si corresponde).
     2. Cualquier intento de modificar otros archivos será bloqueado por políticas de seguridad del SDK.
     """
 
