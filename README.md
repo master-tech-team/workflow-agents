@@ -48,6 +48,7 @@ El script de instalación (`packages/fixes/install.js`) automatiza el aprovision
    - `packages/fixes/` (donde reside `install.js`)
    - `shared/prompts/fixes/` (prompts base de las skills en formato YAML)
    - `shared/templates/results/` (plantillas de salida para los scopes)
+   - `commands/` (comandos para los agentes)
 
    *O de forma más simple, clona o copia el repositorio completo.*
 
@@ -66,6 +67,15 @@ El script de instalación (`packages/fixes/install.js`) automatiza el aprovision
    # Estructura personalizada
    node packages/fixes/install.js .codex prompts
    ```
+
+Las rutas de destino relativas se resuelven desde la carpeta actual de la terminal, incluso cuando el instalador está en otro repositorio. Las rutas absolutas se respetan. Sin argumentos, se crean `.agents` y `.ia` en la carpeta actual. El instalador muestra ambos destinos completos antes de copiar archivos.
+
+Por ejemplo, desde PowerShell:
+
+```powershell
+cd C:\Users\Ivan\Documents\Proyectos\GitHub\consulta
+node C:\Users\Ivan\Documents\Proyectos\GitHub\workflow-agents\packages\fixes\install.js .agents .ia
+```
 
 El script copiará los prompts base, las plantillas autocontenidas y generará los adaptadores de skill y los archivos de comandos (para Claude Code) ajustando las referencias de rutas a enlaces absolutos o relativos del proyecto de manera automática.
 
@@ -239,3 +249,73 @@ Esto limita drásticamente el "radio de explosión" o posibilidad de regresiones
 ## Licencia y Propiedad
 
 © [Master Tech Team](https://mastertechteam.com). Todos los derechos reservados salvo que se indique lo contrario en un archivo `LICENSE` de este repositorio.
+
+## Importar prototipos en React y React Native
+
+El instalador incluye `import-prototype`, con el mismo formato portable de las demás herramientas: prompt YAML compartido en `.ia/shared/fixes/`, adaptador `SKILL.md` y comando `/import-prototype`. Cualquier agente capaz de leer instrucciones y editar el proyecto puede seguir el prompt directamente; el reconocimiento automático de skills y comandos depende de la herramienta.
+
+Sus reglas están incorporadas en el prompt y no requieren acceder a Consulta. Reproduce fielmente la interfaz recibida y sigue el orden **reutilizar → adaptar → crear lo que falta**, respetando las carpetas del destino. Solo implementa React o React Native; la capa Tauri queda fuera del alcance. Mantiene servicios reales existentes y distingue datos de demostración cuando faltan conexiones.
+
+Ejemplo de solicitud:
+
+```text
+Usa import-prototype.
+Origen: <carpeta, código, capturas o mensaje de importación con enlace>
+Destino: <ruta de la aplicación>
+Plataforma: <web | desktop | mobile>
+Alcance: <pantallas o flujos solicitados>
+```
+
+Los enlaces privados requieren acceso autenticado mediante herramientas disponibles o una exportación local. La skill no instala ni autentica conectores. Para agregarla a una instalación previa, vuelve a ejecutar `packages/fixes/install.js` desde el proyecto destino con las mismas carpetas de agente e IA. El instalador actualiza los prompts, adaptadores y comandos generados.
+
+La skill distingue **web**, **desktop** y **móvil** antes de editar. En solicitudes mixtas asigna cada grupo de pantallas a su aplicación y raíz de UI; también distingue entre varias aplicaciones web. Puedes indicar, por ejemplo, `portal → web → source/customer`, `consola → desktop → source/app` y `móvil → mobile → source/movil`. Estas asignaciones son ejemplos, no se deducen automáticamente del nombre. En desktop solo modifica el frontend React y preserva la capa Tauri.
+
+### Destino y alcance
+
+**Destino es la raíz de la aplicación.** La skill descubre dentro la raíz del paquete frontend y la ubicación real del código. También acepta una ruta directa al frontend. No agrega carpetas src ni reconstruye una aplicación existente.
+
+| Plataforma | Destino de ejemplo | Ubicación del código UI en Consulta |
+|---|---|---|
+| web | source/customer | source/customer/src |
+| web | source/landing | source/landing/src |
+| web | source/superadmin | source/superadmin/src |
+| desktop | source/app | source/app/src, con App.tsx y main.tsx |
+| mobile | source/movil | source/movil, según su entrada App.js |
+
+Son ejemplos: siempre se verifica la estructura existente. En desktop, source/app/src y source/app/src-tauri son partes del mismo proyecto; esta skill trabaja solo en el frontend React. Conserva TypeScript o JavaScript y las dependencias del destino.
+
+Para implementar toda la interfaz desktop:
+
+```text
+Usa import-prototype.
+Origen: <enlace, carpeta o mensaje completo del prototipo>
+Plataforma: desktop
+Destino: source/app
+Alcance: todo
+```
+
+**Todo** incluye las pantallas, estados, navegación, interacciones y recursos disponibles del prototipo para esa aplicación y plataforma. No incluye otras aplicaciones, backend ni cambios a Tauri. Si solo quieres una parte, usa por ejemplo `Alcance: pacientes y consultas`. Si omites el alcance, se usa tu selección explícita; si tampoco hay selección, se cubre la interfaz disponible de la app elegida. Se aclaran destinos ambiguos antes de implementar esas partes.
+
+Para varias aplicaciones, indica cada asignación en una misma solicitud:
+
+```text
+Usa import-prototype.
+Origen: <prototipo con varias aplicaciones>
+- Consola: plataforma desktop; destino source/app; alcance todo.
+- Portal: plataforma web; destino source/customer; alcance todo.
+- Móvil: plataforma mobile; destino source/movil; alcance todo.
+```
+
+La skill reutiliza primero las pantallas, componentes, estilos y conexiones de cada app. Respeta el sistema visual instalado, incluido Bantis cuando exista; no confunde los recursos del generador con componentes ya instalados ni ejecuta generadores que alteren Tauri. La fidelidad visual se comprueba con las herramientas disponibles y se informan las limitaciones de validación.
+
+### Actualizar una instalación existente
+
+Desde la raíz de tu proyecto destino (por ejemplo Consulta), ejecuta:
+
+```powershell
+node C:\Users\Ivan\Documents\Proyectos\GitHub\workflow-agents\packages\fixes\install.js .agents .ia
+# Si también utilizas Claude Code:
+node C:\Users\Ivan\Documents\Proyectos\GitHub\workflow-agents\packages\fixes\install.js .claude .ia
+```
+
+El instalador sobrescribe los prompts, plantillas, adaptadores, comandos e índice generados con la versión de workflow-agents, incluidas modificaciones locales a esos archivos. Conserva los resultados existentes en .ia/results y no modifica el código de tus aplicaciones. Instalar no importa el prototipo: después debes invocar la skill con origen, destino y alcance.

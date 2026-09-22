@@ -11,10 +11,10 @@ console.log('==================================================\n');
 const agentDirArg = process.argv[2] || '.agents';
 const iaDirArg = process.argv[3] || '.ia';
 
-const sourceRoot = path.resolve(__dirname, '../..');
-const agentDir = path.isAbsolute(agentDirArg) ? agentDirArg : path.resolve(sourceRoot, agentDirArg);
-const iaDir = path.isAbsolute(iaDirArg) ? iaDirArg : path.resolve(sourceRoot, iaDirArg);
-const projectRoot = path.isAbsolute(agentDirArg) ? path.dirname(agentDir) : sourceRoot;
+// Los destinos relativos pertenecen al proyecto desde el que se invoca el comando.
+const projectRoot = process.cwd();
+const agentDir = path.resolve(projectRoot, agentDirArg);
+const iaDir = path.resolve(projectRoot, iaDirArg);
 
 // Rutas de origen relativas al script
 const packageDir = __dirname;
@@ -22,6 +22,8 @@ const promptsSourceDir = path.resolve(packageDir, '../../shared/prompts/fixes');
 const templatesSourceDir = path.resolve(packageDir, '../../shared/templates/results');
 
 console.log('Instalando archivos...');
+console.log(`Carpeta del agente: ${agentDir}`);
+console.log(`Carpeta de IA:      ${iaDir}\n`);
 
 // Asegurar directorios de destino
 const dirsToCreate = [
@@ -33,6 +35,7 @@ const dirsToCreate = [
   path.join(agentDir, 'skills', 'apply-fix'),
   path.join(agentDir, 'skills', 'import-context'),
   path.join(agentDir, 'skills', 'test-cases'),
+  path.join(agentDir, 'skills', 'import-prototype'),
   path.join(agentDir, 'commands')
 ];
 
@@ -47,7 +50,8 @@ const prompts = [
   'generate-fix-prompt.yaml',
   'apply-fix-prompt.yaml',
   'import-context-prompt.yaml',
-  'test-cases-prompt.yaml'
+  'test-cases-prompt.yaml',
+  'import-prototype-prompt.yaml'
 ];
 
 prompts.forEach(prompt => {
@@ -93,6 +97,11 @@ function getMarkdownPath(absolutePath) {
 
 // Crear adaptadores de skill
 const skillDefinitions = {
+  'import-prototype': {
+    name: 'import-prototype',
+    description: 'Implementa prototipos fieles en web React, desktop React con Tauri y móvil React Native, ubicando cada pantalla en su app y reutilizando lo existente. No modifica la capa Tauri.',
+    promptFile: 'import-prototype-prompt.yaml'
+  },
   'generate-fix': {
     name: 'generate-fix',
     description: 'Analiza un bug/refactor, identifica el scope/proyecto, crea el borrador del fix (formato original YAML) bajo .ia/results/fixes/<proyecto>/pending/ e indexa en 00-indice.md',
@@ -147,7 +156,8 @@ const commands = [
   'generate-fix.md',
   'apply-fix.md',
   'import-context.md',
-  'test-cases.md'
+  'test-cases.md',
+  'import-prototype.md'
 ];
 
 commands.forEach(cmd => {
@@ -177,6 +187,8 @@ const indexContent = `# Índice de Skills de Fixes Técnicos
 Este índice describe las skills de fixes disponibles para el agente de IA en este proyecto y su orden de uso sugerido.
 
 ## Relación de Skills
+
+- **[import-prototype](skills/import-prototype/SKILL.md)**: Distribuye prototipos entre web, desktop y móvil, reutilizando cada app sin sobreingeniería ni cambios a la capa Tauri.
 
 1. **[generate-fix](skills/generate-fix/SKILL.md)**: Analiza el problema, identifica o crea el scope del código, y genera un borrador de fix en YAML bajo la carpeta del scope en estado \`pending\`.
 2. **[apply-fix](skills/apply-fix/SKILL.md)**: Lee un fix por clave/hash, aplica los cambios de código, ejecuta las pruebas de validación, y si todo sale bien, lo mueve a \`implemented\` y registra la ejecución.
