@@ -89,7 +89,8 @@ const templates = [
   '00-indice-mvp.md',
   'ejecuciones-mvp.md',
   'implementation-template.yaml',
-  '00-implementaciones.md'
+  '00-implementaciones.md',
+  'casos-uso-implementacion.md'
 ];
 
 templates.forEach(template => {

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Wrapper para enviar por correo el reporte de casos de uso de una implementación liberada
+DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+python3 "$DIR/send-release-report.py" "$@"

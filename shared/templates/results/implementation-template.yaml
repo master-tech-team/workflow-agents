@@ -52,6 +52,7 @@ release:
   mode: null                                 # se toma de fixes-config.yaml (ci | command | none) al hacer el release
   targets: []                                # destinos de despliegue derivados de los scopes de los fixes
   executed: []                               # registro de lo que se ejecutó en el release
+  notification: null                         # correo de casos de uso: {sent_at, to, cc, subject, report, result, detail}
   notes: null
 
 progress:
@@ -60,6 +61,6 @@ progress:
 
 log:
   - at: "<ISO 8601>"
-    event: "created"                         # created | adopted_fix | branch_created | fix_implemented | fix_failed
+    event: "created"                         # created | adopted_fix | branch_created | fix_implemented | fix_failed | test_cases_sent | notification_failed
                                              # | derived_fix_added | manual_step_done | blocked | released | canceled
     detail: "<detalle>"

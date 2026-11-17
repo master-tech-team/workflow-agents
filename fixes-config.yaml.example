@@ -40,3 +40,13 @@ implementations:
       frontend: "npm run deploy --prefix src/frontend"
     default_command: null       # (mode command) para scopes sin entrada
     manual_scopes: []           # scopes que se publican a mano (ej. apps de tienda)
+    notify:                     # correo de casos de uso al equipo de pruebas tras un release exitoso
+      enabled: false
+      to: []                    # ej. ["qa@empresa.com"]
+      cc: []
+      from: null                # remitente verificado en el proveedor SMTP, ej. "noreply@empresa.com"
+      from_name: "Releases"
+      reply_to: null
+      env_file: null            # .env con las credenciales SMTP (no versionado), ej. ".env.smtp"
+      smtp_prefix: "SMTP_"      # lee <prefix>HOST, <prefix>PORT, <prefix>USER, <prefix>PASS
+      script: "tools/fixes-agent/send-release-report"

@@ -7,7 +7,7 @@ inputs:
     required: false
   mode:
     type: string
-    description: "'continue' (default): aplica fixes hasta el límite de la sesión, terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo."
+    description: "'continue' (default): aplica fixes hasta el límite de la sesión, terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo. 'notify': solo (re)genera y envía el correo de casos de uso de una implementación ya liberada."
     required: false
   max_fixes:
     type: integer
@@ -44,7 +44,8 @@ instructions: |
     disponibles y termina.
   - Si no se recibió: si hay exactamente una con estado `planned`, `in_progress`, `blocked` o
     `ready_to_release`, úsala; si hay varias, muéstralas (como /show-implementations) y pide elegir.
-  - Si su estado es `released` o `canceled`, infórmalo y termina.
+  - Si su estado es `released` o `canceled`, infórmalo y termina. Excepción: con `mode: notify` y estado
+    `released`, ve directo al paso 7.1 (sin tocar ramas ni fixes).
   - Lee `fixes-config.yaml` (sección `implementations`) para `release`, los defaults de ramas,
     `max_fixes_per_session` (default 2) y `subagent_model` (opcional).
   - Inicia el contador de la sesión: `aplicados_en_sesion = 0`.
@@ -161,7 +162,9 @@ instructions: |
     - Guarda en `release.mode` y `release.targets` lo que se va a ejecutar.
   - Presenta el resumen del release: fixes incluidos, commits, ramas a integrar
     (`<git.branch>` → `<base_branch>` → `<production_branch>`), despliegues o pipeline, pasos manuales
-    de cierre. Pide confirmación explícita ("Sí, liberar a producción"). Sin confirmación, termina
+    de cierre y, si `implementations.release.notify.enabled` es true, a quién se enviará el correo de
+    casos de uso al terminar (paso 7.1). Pide confirmación explícita ("Sí, liberar a producción"); esa
+    confirmación cubre también el envío del correo. Sin confirmación, termina
     dejando `ready_to_release`.
   - Con confirmación:
     1. `git checkout <base_branch>`, `git pull --ff-only`, `git merge --no-ff <git.branch> -m "merge: implementación <nombre>"`.
@@ -179,10 +182,58 @@ instructions: |
        el código ya está integrado, solo falta desplegar.
     5. `git checkout <base_branch>`, aplica ahí la actualización final del manifiesto e índice, commit
        `chore(impl): libera <nombre>` y push.
+       Si en el paso 7.1 se envió el correo (o falló), su registro y `casos-uso-testers.md` viajan en este
+       mismo commit.
     6. Pregunta si se borra la rama de trabajo (local y remota). No la borres sin confirmación.
+
+  ### 7.1 Correo de casos de uso para el equipo de pruebas
+  - Se ejecuta solo cuando el despliegue terminó bien (`status: released`), entre los subpasos 4 y 5 del
+    paso 7, o con `mode: notify`. Si el despliegue quedó parcial o falló, no se envía: se enviará cuando se
+    complete (al relanzar y marcar `released`, o con `/apply-implementation <nombre> notify`).
+  - Configuración: `fixes-config.yaml` → `implementations.release.notify`:
+    `enabled`, `to` (lista), `cc` (lista, opcional), `from`, `from_name`, `reply_to` (opcional),
+    `env_file` (archivo .env con las credenciales SMTP, opcional), `smtp_prefix` (prefijo de las variables
+    `<PREFIX>HOST|PORT|USER|PASS`, default `SMTP_`) y `script` (default
+    `tools/fixes-agent/send-release-report`). Si `enabled` no es true o falta `to`/`from`, omite este paso
+    y menciónalo en la respuesta final.
+  - Genera `<base>/implementations/<nombre>/casos-uso-testers.md` a partir de la plantilla
+    `.ia/shared/fixes/templates/casos-uso-implementacion.md` (si no existe, usa su misma estructura).
+    Está dirigido a testers, no a desarrolladores: lenguaje funcional, sin jerga interna del flujo de fixes.
+    - Encabezado: nombre y título de la implementación, fecha de liberación, commit de producción y número
+      de fixes.
+    - "Qué cambió": 3 a 6 viñetas con el efecto visible para usuarios u operación, tomadas de
+      `problem.expected_behavior`, `resolved_question.answer` y `context.summary` de cada fix.
+    - "Dónde probar": cada aplicación o componente afectado (scopes derivados como en el paso 7), su
+      entorno o URL si está documentado en el repositorio (no inventes URLs) y si se desplegó en este release
+      o queda pendiente de publicación manual (`manual_scopes`).
+    - "Casos de uso": tabla con IDs `CU-<NOMBRE-EN-MAYÚSCULAS>-<NNN>`, siguiendo los criterios de
+      `.ia/shared/fixes/test-cases-prompt.yaml` (caminos felices, límites y errores). Fuentes por fix:
+      `validation.acceptance_criteria`, `validation.manual_checks`, `problem.expected_behavior`,
+      `problem.symptoms` (para comprobar que ya no ocurren) e `implementation_record.notes`. Revisa por
+      secciones los archivos de `implementation_record.modified_files` cuando haga falta para concretar
+      pantallas, rutas o mensajes. Al menos un caso por fix con efecto observable; los fixes puramente
+      internos (CI, refactor sin cambio visible, pruebas) se agrupan en un caso de verificación general o se
+      mencionan en "Detalle técnico". Prioridad: Alta (flujo crítico o dinero), Media, Baja.
+    - "Regresión sugerida": flujos existentes de los mismos módulos que conviene volver a probar.
+    - "Pendientes y riesgos conocidos": pasos manuales de cierre, publicaciones manuales, riesgos y
+      limitaciones aceptadas que dejaron los fixes en `notes`.
+    - "Detalle técnico": tabla fix → commit → archivos principales.
+    - Nunca incluyas secretos, tokens, contraseñas ni datos personales de clientes.
+  - Envía con el script (desde la raíz del repositorio):
+    `<script> --report <ruta casos-uso-testers.md> --to <cada to> [--cc <cada cc>] --from <from>
+    --from-name "<from_name>" [--reply-to <reply_to>] [--env-file <env_file>] --smtp-prefix <smtp_prefix>
+    --subject "[Release] <nombre> — casos de uso a revisar (<AAAA-MM-DD>)"`.
+    Si el script no existe o falta Python 3, reporta el comando que habría que ejecutar y continúa.
+  - Registra en el manifiesto `release.notification`: `sent_at`, `to`, `cc`, `subject`, `report`
+    (ruta) y `result` (`sent` | `failed` | `skipped`) con `detail` (error filtrado, sin secretos). Evento
+    `test_cases_sent` o `notification_failed`. Un fallo del correo no revierte `released`: repórtalo e
+    indica cómo reintentar (`/apply-implementation <nombre> notify`).
+  - Con `mode: notify`: haz commit en `<base_branch>` del reporte y del manifiesto
+    (`chore(impl): envía casos de uso de <nombre>`) y push; luego ve al paso 8.
 
   ### 8. Índice y respuesta
   - Actualiza la fila de la implementación en `<base>/implementations/00-implementaciones.md`
     (estado, avance, fecha de liberación) en cada commit de manifiesto.
   - Termina siempre con: estado, avance `<implemented>/<total>`, rama actual, siguiente acción
-    (siguiente fix, paso manual pendiente, confirmación de release o "liberada").
+    (siguiente fix, paso manual pendiente, confirmación de release o "liberada") y, si aplica, el resultado
+    del correo de casos de uso (enviado a quién, o por qué no).

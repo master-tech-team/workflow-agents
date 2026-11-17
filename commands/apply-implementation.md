@@ -1,6 +1,6 @@
 ---
 description: Comienza o continúa una implementación en su rama (la crea o se cambia a ella), aplica sus fixes en orden con un commit por fix y, al terminar, integra, sube y despliega a producción previa confirmación
-argument-hint: "[nombre-corto] [one|release]"
+argument-hint: "[nombre-corto] [one|release|notify]"
 ---
 
 # /apply-implementation
@@ -17,5 +17,5 @@ Para ejecutarla, debes leer y seguir estrictamente las instrucciones detalladas 
 [.ia/shared/fixes/apply-implementation-prompt.yaml](file:///.ia/shared/fixes/apply-implementation-prompt.yaml)
 
 Interpreta los argumentos recibidos como inputs del prompt:
-- `implementation_name`: la primera palabra (si no es `one` ni `release`).
-- `mode`: `one` o `release` si aparecen; si no, `continue`.
+- `implementation_name`: la primera palabra (si no es `one`, `release` ni `notify`).
+- `mode`: `one`, `release` o `notify` si aparecen; si no, `continue`.

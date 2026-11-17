@@ -43,7 +43,7 @@ Al ejecutar cualquiera de las acciones, debes leer los prompts base en formato Y
   `[.ia/shared/fixes/generate-implementation-prompt.yaml](file:///.ia/shared/fixes/generate-implementation-prompt.yaml)`
   *Agrupa varios fixes en una funcionalidad con nombre corto y manifiesto de control.*
 
-- **Aplicar una Implementación (`/apply-implementation [nombre] [one|release]`)**: Lee y sigue las instrucciones de:
+- **Aplicar una Implementación (`/apply-implementation [nombre] [one|release|notify]`)**: Lee y sigue las instrucciones de:
   `[.ia/shared/fixes/apply-implementation-prompt.yaml](file:///.ia/shared/fixes/apply-implementation-prompt.yaml)`
   *Trabaja en la rama `feature/<nombre>`, un commit por fix; al terminar integra, sube y despliega previa confirmación.*
 

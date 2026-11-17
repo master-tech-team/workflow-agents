@@ -49,10 +49,10 @@ Cuando se invocan las skills o comandos equivalentes, el agente debe leer el pro
   `[.ia/shared/fixes/generate-implementation-prompt.yaml](file:///.ia/shared/fixes/generate-implementation-prompt.yaml)`
 - **Ejecución**: Agrupa varios fixes en una funcionalidad con nombre corto (ej. `renta-departamentos`), los genera o adopta en orden de dependencias y crea el manifiesto `.ia/results/implementations/<nombre>/implementation.yaml`. No crea ramas ni commits.
 
-### 6. `/apply-implementation [nombre] [one|release]` (o la skill `apply-implementation`)
+### 6. `/apply-implementation [nombre] [one|release|notify]` (o la skill `apply-implementation`)
 - **Acción**: Lee las instrucciones detalladas en:
   `[.ia/shared/fixes/apply-implementation-prompt.yaml](file:///.ia/shared/fixes/apply-implementation-prompt.yaml)`
-- **Ejecución**: Crea o se cambia a la rama `feature/<nombre>`, aplica los fixes en orden con un commit por fix y, al terminar y con confirmación explícita, integra hacia la rama base y la de producción, sube y despliega.
+- **Ejecución**: Crea o se cambia a la rama `feature/<nombre>`, aplica los fixes en orden con un commit por fix y, al terminar y con confirmación explícita, integra hacia la rama base y la de producción, sube, despliega y, si `release.notify` está activo, envía por correo los casos de uso a revisar al equipo de pruebas.
 
 ### 7. `/show-implementations [all|nombre]` (o la skill `show-implementations`)
 - **Acción**: Lee las instrucciones detalladas en:
