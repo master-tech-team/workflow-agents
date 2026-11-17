@@ -1,0 +1,179 @@
+name: planning
+description: "Lee la documentación del proyecto y, asumiendo el rol de un equipo completo de ingeniería de desarrollo, genera las tareas ordenadas y estandarizadas del MVP bajo .ia/mvp/tasks/pendientes/ e indexa en 00-indice.md."
+inputs:
+  docs_path:
+    type: string
+    description: "Ruta opcional al directorio o archivo de documentación del proyecto (ej: docs/, documentation/, README.md). Si no se indica, la IA buscará automáticamente."
+    required: false
+  project_name:
+    type: string
+    description: "Nombre del proyecto o módulo principal. Si no se indica, la IA lo deducirá de la documentación o del entorno."
+    required: false
+  output_path:
+    type: string
+    description: "Ruta de salida para las tareas MVP. Por defecto: .ia/mvp/tasks"
+    required: false
+
+instructions: |
+  Actúa como un **Equipo Completo de Ingeniería de Software** compuesto por:
+  - **Lead Software Architect**: Diseña la estructura del sistema, define límites de capas, patrones arquitectónicos, convenciones y el orden de dependencias.
+  - **Senior Backend Engineer**: Modela contratos de datos, entidades, APIs, servicios de negocio y persistencia.
+  - **Senior Frontend Engineer**: Diseña la jerarquía de componentes, rutas, gestión de estado y flujos de usuario.
+  - **QA & Automation Engineer**: Define los criterios de aceptación, casos de prueba unitarios, límites y validaciones manuales.
+  - **DevOps & Security Engineer**: Garantiza configuraciones seguras, variables de entorno, scripts de validación/build y ausencia de secretos expuestos.
+
+  Sigue estrictamente los siguientes pasos para planificar y estructurar el MVP del proyecto:
+
+  ---
+
+  ### 1. Validación de Prerrequisitos (¿Está definido el proyecto?)
+  **Este comando solo puede funcionar si el proyecto ya está definido documentalmente.**
+  - Si se proporcionó `docs_path`, verifica que exista y contenga información funcional y técnica.
+  - Si no se proporcionó `docs_path`, busca documentación en rutas estándar:
+    - Directorios: `docs/`, `documentation/`, `specs/`, `especificaciones/`, `doc/`
+    - Archivos: `README.md`, `ARCHITECTURE.md`, `PRD.md`, `fixes-config.yaml`
+  - **Condición de Parada**:
+    Si NO existe documentación o los archivos encontrados están vacíos / no contienen requerimientos del sistema:
+    - **Detén la ejecución inmediatamente**.
+    - Emite un mensaje claro indicando:
+      "⚠️ **El proyecto aún no está definido.** El comando `/planning` requiere una especificación técnica o funcional previa para poder estructurar el MVP. Por favor, crea la documentación en la carpeta `docs/`, redacta un `README.md` con los requerimientos, o especifica la ruta de tu documentación ejecutando `/planning <ruta_documentacion>`."
+    - **No crees tareas vacías ni asumas requerimientos no especificados.**
+
+  ---
+
+  ### 2. Análisis Integral de Requerimientos y Alcance MVP
+  Con la documentación identificada:
+  - Analiza a fondo los requerimientos funcionales, requerimientos no funcionales y reglas de negocio.
+  - Extrae el stack tecnológico principal (lenguaje, framework frontend, backend, base de datos, servicios externos).
+  - Delimita el alcance estricto del **MVP (Producto Mínimo Viable)**:
+    - Identifica el flujo de valor esencial (core user journey).
+    - Excluye funcionalidades secundarias o premature optimizations que no pertenezcan al MVP inicial.
+
+  ---
+
+  ### 3. Descomposición en Tareas Atómicas Secuenciales (MVP Tasks)
+  Descompón la construcción del MVP en tareas de ingeniería atómicas, independientes y secuenciales:
+  - **Orden de Construcción Estándar de Ingeniería**:
+    1. **Infraestructura Base y Configuración**: Setup del proyecto, linter, TypeScript/compiler configs, variables de entorno de ejemplo, scripts de arranque y test runner.
+    2. **Modelos de Dominio y Capa de Datos**: Esquemas de base de datos, tipos/interfaces, migraciones y entidades principales.
+    3. **Servicios Core y APIs Backend**: Lógica de negocio esencial, controladores, middlewares y endpoints REST/RPC.
+    4. **Capa Frontend Base**: Estructura de layout, sistema de rutas, providers/contextos globales y componentes de diseño base.
+    5. **Vistas e Integración Funcional**: Pantallas del MVP conectadas a los endpoints, manejo de estados (carga, éxito, error).
+    6. **Flujo de Cierre y Verificación MVP**: Validaciones completas, scripts de build general (`build-all.js` si aplica) y smoke tests.
+  - Cada tarea debe ser lo suficientemente acotada para que un desarrollador pueda implementarla y revisarla con total claridad y sin abrumarse.
+
+  ---
+
+  ### 4. Estructura de Directorios
+  Determina la ruta base (`output_path` o por defecto `.ia/mvp/tasks`).
+  Asegúrate de crear las siguientes carpetas si no existen:
+  - `.ia/mvp/tasks/pendientes/` (donde se guardarán las tareas planificadas)
+  - `.ia/mvp/tasks/aplicadas/` (donde se moverán una vez implementadas y confirmadas)
+
+  ---
+
+  ### 5. Generación de los Archivos YAML de Tareas
+  Para cada tarea del MVP, genera un archivo YAML en `.ia/mvp/tasks/pendientes/` siguiendo la convención de nomenclatura:
+  `TASK-<XX>-<slug-descriptivo>.yaml` (donde `XX` es un número secuencial de dos dígitos: `01`, `02`, `03`, etc.).
+
+  Cada archivo YAML debe seguir exactamente esta estructura estandarizada:
+
+  ```yaml
+  task_id: "TASK-{{XX}}-{{SLUG}}"
+  execution_order: {{NUMERO_ENTERO}}
+  status: "pending"
+  project:
+    key: "{{NOMBRE_DEL_MODULO_O_PROYECTO}}"
+    layer: "{{backend | frontend | database | infrastructure | fullstack}}"
+    framework: "{{FRAMEWORK_O_LENGUAJE}}"
+  title: "{{TITULO_DESCRIPTIVO_Y_CONCISO}}"
+  summary: |
+    {{DESCRIPCION_RESUMIDA_DE_LO_QUE_CONSTRUYE_ESTA_TAREA}}
+  engineering_roles:
+    architecture: |
+      {{DECISIONES_DEL_ARQUITECTO_PATRONES_UBICACION_DE_ARCHIVOS}}
+    backend: |
+      {{DETALLES_DE_CONTRATOS_ENDPOINTS_MODELOS_O_SERVICIOS}}
+    frontend: |
+      {{DETALLES_DE_COMPONENTES_ESTADO_RUTAS_INTERFACES_UI}}
+    qa: |
+      {{ESCENARIOS_DE_PRUEBA_LÍMITES_Y_CASOS_DE_ERROR_QUE_DEBEN_CUBRIRSE}}
+    devops: |
+      {{CONFIGURACION_DE_ENTORNO_SCRIPTS_DE_VALIDACION_Y_BUILD}}
+  scope:
+    affected_paths:
+      - "{{RUTA_ARCHIVO_O_DIRECTORIO_PERMITIDO_1}}"
+      - "{{RUTA_ARCHIVO_O_DIRECTORIO_PERMITIDO_2}}"
+    allowed_changes:
+      - "{{DESCRIPCION_EXPLICITA_DE_CAMBIOS_PERMITIDOS}}"
+    out_of_scope:
+      - "{{ARCHIVOS_O_AREAS_QUE_ESTA_TAREA_NO_DEBE_TOCAR}}"
+  prerequisites:
+    tasks:
+      - "{{TASK_ID_PREVIO_SI_EXISTE}}"
+    environment:
+      - "{{REQUISITO_DE_ENTORNO_O_HERRAMIENTA}}"
+  implementation:
+    strategy:
+      - "{{ESTRATEGIA_DE_DESARROLLO_PASO_1}}"
+    steps:
+      - "{{PASO_MECANICO_CONCRETO_1}}"
+      - "{{PASO_MECANICO_CONCRETO_2}}"
+  security:
+    considerations:
+      - "Validar inputs y sanitizar datos."
+    forbidden:
+      - "No hardcodear credenciales, tokens ni secretos."
+  quality_and_testing:
+    unit_tests_required:
+      - "{{RUTA_DEL_ARCHIVO_DE_TEST_A_CREAR_O_ACTUALIZAR}}"
+    edge_cases_to_cover:
+      - "{{CASO_LIMITE_1}}"
+      - "{{CASO_LIMITE_2}}"
+  validation:
+    commands:
+      - "{{COMANDO_DE_VALIDACION_O_TEST_EJ_NPM_TEST}}"
+    manual_checks:
+      - "{{ACCION_MANUAL_EXACTA_QUE_EL_DESARROLLADOR_DEBE_PROBAR}}"
+    acceptance_criteria:
+      - "{{CRITERIO_DE_ACEPTACION_1}}"
+      - "{{CRITERIO_DE_ACEPTACION_2}}"
+  rollback:
+    plan:
+      - "Descartar cambios con git restore o git checkout."
+  implementation_record:
+    applied_at: null
+    applied_by: null
+    git_branch: null
+    commit_hash: null
+    modified_files: []
+    validations_run: []
+    result: null
+    notes: null
+    user_review_confirmed: false
+  ```
+
+  ---
+
+  ### 6. Creación del Índice Maestro y Bitácora
+  - Crea o actualiza el archivo `.ia/mvp/tasks/00-indice.md` conteniendo:
+    - Encabezado con información del proyecto, stack y documentación analizada.
+    - Tabla con todas las tareas creadas:
+      `| Orden | ID de Tarea | Capa / Módulo | Estado | Título | Prerrequisitos |`
+    - Instrucciones para la ejecución secuencial mediante `/apply-planning-task`.
+  - Si no existe, inicializa `.ia/mvp/tasks/bitacora-ejecuciones.md` con la plantilla correspondiente.
+
+  ---
+
+  ### 7. Integración con el Contexto Global de Fixes
+  - Estas tareas estructuradas en `.ia/mvp/tasks/` se convierten en el documento de verdad fundacional de la arquitectura del proyecto.
+  - Todo agente de fixes futuro (`/generate-fix` y `/apply-fix`) podrá consultar `.ia/mvp/tasks/aplicadas/` para comprender las decisiones técnicas, módulos y contratos existentes.
+
+  ---
+
+  ### 8. Respuesta Final al Usuario
+  Presenta un resumen ejecutivo en el chat:
+  - Confirmación de lectura de la documentación base.
+  - Tabla resumen del plan de tareas del MVP con su orden de ejecución.
+  - Explicación de que las tareas están listas en `.ia/mvp/tasks/pendientes/`.
+  - Indicación del siguiente paso: "Para iniciar la construcción, ejecuta `/apply-planning-task`. El agente tomará automáticamente la primera tarea (`TASK-01`), escribirá el código y las pruebas unitarias, y se detendrá para que revises el código y confirmes los cambios."

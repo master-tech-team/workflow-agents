@@ -18,13 +18,14 @@ instructions: |
      - Busca de forma recursiva en `output_path` cualquier archivo `.yaml` que contenga el valor de `fix_key` en su nombre o en su campo `hash` / `fix_id`.
      - Si no se encuentra ningún archivo, informa al desarrollador.
 
-  2. **Lectura del Brief**:
+  2. **Lectura del Brief y Contexto Arquitectónico**:
      - Lee el contenido completo del archivo YAML del fix.
      - Extrae e identifica:
        - `scope.affected_paths`: Archivos que se permite modificar.
        - `scope.out_of_scope`: Archivos que **bajo ninguna circunstancia** deben ser modificados.
        - `implementation.steps`: Pasos de programación a realizar.
        - `validation.commands` y `validation.manual_checks`: Plan de verificación y pruebas.
+     - **Contexto Fundacional del MVP**: Si el fix referencia tareas del MVP (`context.related_mvp_tasks`) o afecta código estructurado al inicio del proyecto, consulta los registros en `.ia/mvp/tasks/aplicadas/`. Esto te permite respetar los patrones de arquitectura originales, contratos de interfaces y convenciones establecidas al codificar la solución.
 
   3. **Codificación de la Solución**:
      - Implementa los cambios descritos en los pasos de implementación.

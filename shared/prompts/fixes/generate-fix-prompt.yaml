@@ -39,13 +39,14 @@ inputs:
 instructions: |
   Sigue estos pasos detallados para generar el borrador del fix técnico:
 
-  1. **Inicialización**:
+  1. **Inicialización y Carga de Contexto**:
      - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/fixes`).
      - Si la carpeta de resultados no existe, créala.
      - Lee el índice de fixes `.ia/results/fixes/00-indice.md` si existe.
+     - **Contexto Global del Proyecto (MVP Tasks)**: Si existe el índice `.ia/mvp/tasks/00-indice.md` o la carpeta `.ia/mvp/tasks/aplicadas/`, consúltalos como fuente principal de verdad arquitectónica. Revisa las tareas aplicadas relacionadas para comprender el diseño original del sistema, los contratos de datos, las capas y convenciones establecidas antes de diseñar el fix.
 
   2. **Deducción y Validación del Scope/Módulo**:
-     - Si `module_name` no fue provisto, escanea el repositorio buscando la zona de código afectada por el problema usando los archivos listados en `files_to_review` o buscando por palabras clave.
+     - Si `module_name` no fue provisto, escanea el repositorio buscando la zona de código afectada por el problema usando los archivos listados en `files_to_review`, buscando por palabras clave, o consultando las tareas registradas en `.ia/mvp/tasks/00-indice.md` y `.ia/mvp/tasks/aplicadas/` para identificar con precisión el módulo y capa técnica correspondiente.
      - Asigna un nombre al modulo/scope en minúsculas y formato slug (ej: `checkout`, `authentication`).
      - Asegúrate de que exista la carpeta `.ia/results/fixes/<scope>/`. Si no existe, créala.
      - En la carpeta del scope, si no existen los archivos `ejecuciones.md` e `impacto-documentacion-funcional.md`, cópialos desde la carpeta de plantillas `.ia/shared/fixes/templates/`.
@@ -83,8 +84,9 @@ instructions: |
          <Explicación corta de la solución propuesta y qué queda protegido>
      context:
        summary: |
-         <Resumen del contexto mínimo para implementar el fix>
+         <Resumen del contexto mínimo para implementar el fix, incluyendo decisiones de arquitectura aprendidas del MVP>
        related_fixes: []
+       related_mvp_tasks: []
        legacy_references: []
      scope:
        affected_paths:

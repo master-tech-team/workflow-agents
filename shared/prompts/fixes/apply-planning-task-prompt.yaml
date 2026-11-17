@@ -1,0 +1,141 @@
+name: apply-planning-task
+description: "Detecta automáticamente la siguiente tarea pendiente del MVP en orden de ejecución (o la tarea especificada), codifica la solución, crea pruebas unitarias, ejecuta validaciones y solicita la revisión y confirmación del desarrollador antes de marcarla como aplicada."
+inputs:
+  task_key:
+    type: string
+    description: "Clave, ID o número de la tarea a aplicar (ej: TASK-01, 01, TASK-01-setup-inicial). Si no se indica, la IA seleccionará automáticamente la siguiente tarea pendiente según el orden de ejecución."
+    required: false
+  output_path:
+    type: string
+    description: "Ruta base para las tareas MVP. Por defecto: .ia/mvp/tasks"
+    required: false
+
+instructions: |
+  Sigue estos pasos detallados para ejecutar y validar la tarea de planificación del MVP:
+
+  ---
+
+  ### 1. Detección Automática de la Siguiente Tarea
+  - Determina la ruta base (`output_path` o por defecto `.ia/mvp/tasks`).
+  - Ruta de pendientes: `.ia/mvp/tasks/pendientes/`
+  - Ruta de aplicadas: `.ia/mvp/tasks/aplicadas/`
+
+  - **Selección de Tarea**:
+    - **Si NO se proporcionó `task_key` (modo automático estándar)**:
+      1. Lista todos los archivos `.yaml` en `.ia/mvp/tasks/pendientes/`.
+      2. Si no hay archivos pendientes:
+         - Informa al desarrollador: "🎉 ¡Todas las tareas planificadas del MVP han sido implementadas y aplicadas con éxito! El proyecto base está listo. Para futuros ajustes, correcciones o refactors, puedes utilizar `/generate-fix`."
+         - Finaliza la ejecución.
+      3. Lee el campo `execution_order` de cada archivo pendiente.
+      4. Selecciona la tarea con el menor valor de `execution_order` (la siguiente en la secuencia estricta).
+    - **Si se proporcionó `task_key`**:
+      1. Busca en `.ia/mvp/tasks/pendientes/` un archivo cuyo nombre, `task_id` o `execution_order` coincida con `task_key`.
+      2. Si no se encuentra en pendientes, verifica si ya fue movido a `.ia/mvp/tasks/aplicadas/` e infórmalo al usuario.
+
+  ---
+
+  ### 2. Verificación de Prerrequisitos
+  - Revisa la sección `prerequisites.tasks` de la tarea seleccionada.
+  - Verifica que cada una de las tareas listadas como prerrequisito ya exista dentro de `.ia/mvp/tasks/aplicadas/`.
+  - Si falta algún prerrequisito previo por aplicar:
+    - Advierte al desarrollador indicando qué tarea previa está pendiente.
+    - No continúes sin confirmación explícita si se violaría el orden arquitectónico secuencial.
+
+  ---
+
+  ### 3. Lectura del Brief Técnico de la Tarea
+  Extrae del archivo YAML de la tarea:
+  - `title` y `summary`: Qué se está construyendo.
+  - `engineering_roles`: Directrices del Arquitecto, Backend, Frontend, QA y DevOps.
+  - `scope.affected_paths`: Archivos y carpetas autorizados para crear o modificar.
+  - `scope.out_of_scope`: Archivos y carpetas que **bajo ninguna circunstancia** deben modificarse.
+  - `implementation.steps`: Pasos de programación secuenciales.
+  - `quality_and_testing`: Pruebas requeridas y casos borde a considerar.
+  - `validation.commands` y `validation.manual_checks`: Comandos de validación y chequeos manuales.
+
+  ---
+
+  ### 4. Codificación de la Tarea
+  - Implementa los archivos y cambios especificados en `implementation.steps`.
+  - **Regla de Seguridad**: Solo puedes crear o modificar archivos dentro de `scope.affected_paths` (más sus correspondientes archivos de pruebas unitarias y scripts de despliegue si aplica). Si requieres tocar archivos fuera del alcance, detente y pide confirmación.
+  - **Regla de Despliegue**: Si la tarea crea un nuevo frontend o una nueva Edge Function que deba desplegarse, actualiza `.ia/results/scripts/build-all.js` siguiendo las reglas de `.ia/results/scripts/build-all.md` (o la plantilla en `.ia/shared/fixes/templates/build-all.md`).
+  - Mantén un código limpio, profesional, tipado y bien estructurado respetando las directrices de arquitectura.
+
+  ---
+
+  ### 5. Creación y Ejecución Obligatoria de Pruebas Unitarias
+  - Para cada archivo de código fuente creado o modificado (excluyendo configs estáticas o documentación):
+    - Ubica o crea su archivo de pruebas unitarias correspondiente (`*.test.*`, `*.spec.*`).
+    - Diseña pruebas que cubran:
+      - Flujo normal (camino feliz).
+      - Casos límite indicados en `quality_and_testing.edge_cases_to_cover`.
+      - Manejo de excepciones y errores comunes.
+  - **Ejecución inmediata**: Ejecuta las pruebas unitarias creadas o modificadas en la terminal y confirma que pasen al 100% sin fallos.
+
+  ---
+
+  ### 6. Ejecución de Validaciones del Proyecto
+  - Ejecuta secuencialmente los comandos listados en `validation.commands` (ej. tests, linter, compilación, typecheck).
+  - Confirma que la compilación y validación concluyan de manera exitosa.
+  - Si algún comando falla, corrige el código o las pruebas antes de avanzar.
+
+  ---
+
+  ### 7. Panel de Revisión para el Desarrollador (Revisar y Confirmar)
+  **Regla fundamental**: El rol del usuario es revisar el código y confirmar los cambios antes del cierre definitivo de la tarea.
+
+  Presenta un panel de entrega claro y estructurado en el chat:
+  ```markdown
+  ### 📋 Tarea Implementada: [TASK_ID] - [TITLE]
+  **Orden de ejecución**: [EXECUTION_ORDER]
+
+  #### 🛠️ Archivos Creados / Modificados:
+  - [ruta/al/archivo_1.ext](file:///ruta/al/archivo_1.ext)
+  - [ruta/al/archivo_2.test.ext](file:///ruta/al/archivo_2.test.ext)
+
+  #### 🧪 Pruebas Unitarias y Validaciones:
+  - Comandos ejecutados: `[comandos]`
+  - Resultado: ✅ Todas las pruebas pasaron satisfactoriamente.
+
+  #### 🔍 Chequeos Manuales Recomendados:
+  [Lista de manual_checks del YAML]
+
+  ---
+  > **Revisión del Desarrollador**: Por favor inspecciona los archivos creados/modificados en tu editor.
+  > ¿Confirmas los cambios para registrar la tarea como aplicada y avanzar a la siguiente?
+  ```
+
+  - Si estás en ejecución interactiva, espera la confirmación del usuario para consolidar el archivo. Si el usuario aprueba los cambios (o si el flujo es directo por confirmación previa): procede al paso 8.
+
+  ---
+
+  ### 8. Registro, Archivo y Transición a "Aplicada"
+  Una vez confirmados los cambios:
+  1. **Actualizar el YAML de la Tarea**:
+     - Cambia `status` a `"applied"`.
+     - Completa `implementation_record`:
+       - `applied_at`: Fecha y hora actual en formato ISO.
+       - `applied_by`: Nombre del agente o usuario git.
+       - `git_branch`: Rama git actual.
+       - `commit_hash`: Hash del commit actual o "local-changes".
+       - `modified_files`: Lista completa de archivos creados y modificados (incluyendo tests).
+       - `validations_run`: Lista de comandos ejecutados.
+       - `result`: `"success"`
+       - `notes`: Resumen conciso de la implementación y pruebas creadas.
+       - `user_review_confirmed`: true
+  2. **Mover el Archivo**:
+     - Mueve el archivo YAML:
+       De: `.ia/mvp/tasks/pendientes/TASK-XX-slug.yaml`
+       A:  `.ia/mvp/tasks/aplicadas/TASK-XX-slug.yaml`
+  3. **Actualizar el Índice Maestro**:
+     - En `.ia/mvp/tasks/00-indice.md`:
+       - Cambia el estado de la tarea de `pendiente` a `aplicada (✅ YYYY-MM-DD)`.
+  4. **Registrar en la Bitácora de Ejecuciones**:
+     - Agrega una nueva fila en `.ia/mvp/tasks/bitacora-ejecuciones.md` con los detalles de la ejecución y la confirmación.
+
+  ---
+
+  ### 9. Resumen y Siguiente Tarea en Cola
+  - Informa al desarrollador que la tarea fue archivada con éxito en `.ia/mvp/tasks/aplicadas/`.
+  - Escanea `.ia/mvp/tasks/pendientes/` e indica cuál es la **siguiente tarea en cola**:
+    - "👉 La siguiente tarea pendiente es **`[SIGUIENTE_TASK_ID]` - `[TITULO]`**. Cuando estés listo para continuar, simplemente ejecuta `/apply-planning-task`."

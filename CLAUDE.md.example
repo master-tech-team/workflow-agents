@@ -4,11 +4,11 @@ Este proyecto utiliza el flujo de trabajo unificado de **Skills-Fixes** para ges
 
 ## Registro de Comandos en Claude Code
 
-Para habilitar los comandos rápidos `/generate-fix`, `/apply-fix`, `/import-context` y `/test-cases` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:
+Para habilitar los comandos rápidos `/planning`, `/apply-planning-task`, `/generate-fix`, `/apply-fix`, `/import-context`, `/test-cases` e `/import-prototype` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:
 
 ```bash
 mkdir -p .claude/commands
-cp -r packages/fixes/commands/* .claude/commands/   # o desde la carpeta de instalación
+cp -r commands/* .claude/commands/   # o desde packages/fixes/install.js
 ```
 
 Una vez copiados, Claude Code leerá los archivos de comandos y te guiará para que consultes dinámicamente los prompts compartidos en la carpeta `.ia/shared/fixes/`.
@@ -18,6 +18,14 @@ Una vez copiados, Claude Code leerá los archivos de comandos y te guiará para 
 ## Flujo de Trabajo y Prompts Compartidos
 
 Al ejecutar cualquiera de las acciones, debes leer los prompts base en formato YAML que contienen las instrucciones detalladas:
+
+- **Planificar el MVP (`/planning [ruta_docs]`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/planning-prompt.yaml](file:///.ia/shared/fixes/planning-prompt.yaml)`
+  *Requiere que el proyecto esté previamente documentado/definido. Genera las tareas ordenadas en `.ia/mvp/tasks/pendientes/`.*
+
+- **Aplicar Tarea del MVP (`/apply-planning-task [task_id]`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/apply-planning-task-prompt.yaml](file:///.ia/shared/fixes/apply-planning-task-prompt.yaml)`
+  *Toma automáticamente la siguiente tarea en orden estricto, programa, corre tests y se detiene para que revises el código y confirmes los cambios antes de moverla a `.ia/mvp/tasks/aplicadas/`.*
 
 - **Crear un Fix (`/generate-fix <descripción>`)**: Lee y sigue las instrucciones de:
   `[.ia/shared/fixes/generate-fix-prompt.yaml](file:///.ia/shared/fixes/generate-fix-prompt.yaml)`
@@ -30,4 +38,5 @@ Al ejecutar cualquiera de las acciones, debes leer los prompts base en formato Y
 
 - **Generar Casos de Uso (`/test-cases <proyecto>`)**: Lee y sigue las instrucciones de:
   `[.ia/shared/fixes/test-cases-prompt.yaml](file:///.ia/shared/fixes/test-cases-prompt.yaml)`
+
 

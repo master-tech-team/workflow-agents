@@ -16,10 +16,13 @@ Mantenido por **[Master Tech Team](https://mastertechteam.com)**.
   - [Método 2: Instalación Manual](#método-2-instalación-manual)
 - [Estructura de Carpetas Generada](#estructura-de-carpetas-generada)
 - [Ciclo de Vida y Skills Disponibles](#ciclo-de-vida-y-skills-disponibles)
+  - [0. Planificación Inicial del MVP (`planning`)](#0-planificación-inicial-del-mvp-planning)
+  - [0.1. Construcción y Aplicación de Tareas MVP (`apply-planning-task`)](#01-construcción-y-aplicación-de-tareas-mvp-apply-planning-task)
   - [1. Importar Contexto Histórico (`import-context`)](#1-importar-contexto-histórico-import-context)
   - [2. Diseño de la Solución Técnica (`generate-fix`)](#2-diseño-de-la-solución-técnica-generate-fix)
   - [3. Programación y Validación (`apply-fix`)](#3-programación-y-validación-apply-fix)
   - [4. Casos de Uso para Testers (`test-cases`)](#4-casos-de-uso-para-testers-test-cases)
+  - [5. Distribución de Prototipos (`import-prototype`)](#5-distribución-de-prototipos-import-prototype)
 - [Esquema YAML de los Fixes](#esquema-yaml-de-los-fixes)
 - [Modelo de Seguridad](#modelo-de-seguridad)
 - [Licencia y Propiedad](#licencia-y-propiedad)
@@ -111,24 +114,43 @@ mi-proyecto/
 |-- .agents/                         <-- Carpeta del Agente (Opcional)
 |   |-- 00-index.md                  <-- Índice maestro de referencia de skills
 |   |-- commands/                    <-- Comandos nativos para Claude Code
+|   |   |-- planning.md              <-- /planning
+|   |   |-- apply-planning-task.md   <-- /apply-planning-task
 |   |   |-- generate-fix.md
 |   |   |-- apply-fix.md
 |   |   |-- import-context.md
-|   |   `-- test-cases.md
+|   |   |-- test-cases.md
+|   |   `-- import-prototype.md
 |   `-- skills/                      <-- Adaptadores de Skill para Antigravity / Cursor
+|       |-- planning/SKILL.md
+|       |-- apply-planning-task/SKILL.md
 |       |-- generate-fix/SKILL.md
 |       |-- apply-fix/SKILL.md
 |       |-- import-context/SKILL.md
-|       `-- test-cases/SKILL.md
+|       |-- test-cases/SKILL.md
+|       `-- import-prototype/SKILL.md
 |
 |-- .ia/                             <-- Carpeta unificada de IA y configuraciones
+|   |-- mvp/                         <-- Construcción inicial del proyecto (MVP)
+|   |   `-- tasks/                   <-- Tareas secuenciales de ingeniería
+|   |       |-- 00-indice.md         <-- Índice maestro del MVP
+|   |       |-- bitacora-ejecuciones.md <-- Log de tareas aplicadas
+|   |       |-- pendientes/          <-- Tareas planificadas (TASK-01-..., TASK-02-...)
+|   |       `-- aplicadas/           <-- Tareas implementadas y validadas
+|   |
 |   |-- shared/                      <-- Fuente de verdad compartida (solo lectura para ejecución)
 |   |   `-- fixes/
+|   |       |-- planning-prompt.yaml
+|   |       |-- apply-planning-task-prompt.yaml
 |   |       |-- generate-fix-prompt.yaml
 |   |       |-- apply-fix-prompt.yaml
 |   |       |-- import-context-prompt.yaml
 |   |       |-- test-cases-prompt.yaml
+|   |       |-- import-prototype-prompt.yaml
 |   |       `-- templates/           <-- Plantillas que se copian a cada scope real
+|   |           |-- mvp-task-template.yaml
+|   |           |-- 00-indice-mvp.md
+|   |           |-- ejecuciones-mvp.md
 |   |           |-- ejecuciones.md
 |   |           |-- ejecuciones.yaml
 |   |           |-- impacto-documentacion-funcional.md
@@ -157,15 +179,40 @@ mi-proyecto/
 
 ## Ciclo de Vida y Skills Disponibles
 
-El flujo de trabajo estándar consta de tres comandos principales de fixes y uno de análisis de pruebas, ejecutados en el chat de tu agente:
+El flujo de trabajo cubre desde la concepción del MVP hasta el mantenimiento continuo mediante fixes técnicos:
 
 ```mermaid
 graph TD
-    A[Fixes antiguos/legados] -->|/import-context| B[Migración e indexado de historial]
-    C[Reporte de bug / refactor] -->|/generate-fix| D[Crear YAML de Fix en pending y actualizar índice]
-    D -->|/apply-fix| E[Escribir código, validar tests y mover a implemented]
-    F[Código y Funciones] -->|/test-cases| G[Generar casos de uso para testers]
+    DOC[Documentación del Proyecto docs/ o README.md] -->|/planning| PLAN[Generación de tareas MVP en .ia/mvp/tasks/pendientes/]
+    PLAN -->|/apply-planning-task| CODE[Codificación y pruebas automáticas]
+    CODE -->|Revisión de código y confirmación| APPLIED[Tareas aplicadas en .ia/mvp/tasks/aplicadas/]
+    APPLIED -->|Contexto fundacional del proyecto| CTX[(Contexto Global para Fixes)]
+    CTX -->|/generate-fix| FIX_PEND[Diseño de fix técnico en pending]
+    FIX_PEND -->|/apply-fix| FIX_DONE[Fix implementado en base de código]
+    CTX -->|/test-cases| TESTS[Casos de prueba para testers]
 ```
+
+### 0. Planificación Inicial del MVP (`planning`)
+Es uno de los primeros comandos a ejecutar en un proyecto nuevo. **Solo funciona si el proyecto ya está definido** en su documentación (por ejemplo, en `docs/`, `documentation/` o un `README.md` detallado).
+- **Comando**: `/planning [ruta_documentación_opcional]`
+- **Rol**: Asume el rol de un **equipo completo de ingeniería de desarrollo**:
+  - **Lead Software Architect**: Estructura general, arquitectura de capas, modularidad y dependencias.
+  - **Senior Backend & Frontend Engineers**: Modelado de contratos, interfaces, APIs, componentes y rutas.
+  - **QA Engineer**: Criterios de aceptación, casos de prueba unitarios y de borde.
+  - **DevOps / Security**: Variables de entorno, scripts de validación, build y reglas de seguridad.
+- **Acción**: Lee la documentación, delimita el alcance del MVP y genera tareas atómicas estandarizadas en YAML bajo `.ia/mvp/tasks/pendientes/` con nombres ordenados (`TASK-01-...`, `TASK-02-...`), junto al índice maestro `.ia/mvp/tasks/00-indice.md` y su bitácora.
+
+### 0.1. Construcción y Aplicación de Tareas MVP (`apply-planning-task`)
+Permite construir el proyecto paso a paso de forma secuencial y bajo supervisión humana:
+- **Comando**: `/apply-planning-task [task_id_opcional]`
+- **Acción**: 
+  1. Detecta automáticamente la siguiente tarea en orden de ejecución (`execution_order` más bajo) en `.ia/mvp/tasks/pendientes/`.
+  2. Implementa el código necesario respetando estrictamente `scope.affected_paths`.
+  3. Crea o actualiza las pruebas unitarias para todo archivo modificado y verifica que pasen al 100%.
+  4. Ejecuta las validaciones automáticas.
+  5. **Revisión del desarrollador**: Se detiene y presenta al desarrollador un panel con los archivos modificados, resultados de pruebas y chequeos manuales. Tu tarea como desarrollador es **revisar el código y confirmar los cambios**.
+  6. Tras tu confirmación, actualiza el registro (`implementation_record`), mueve la tarea a `.ia/mvp/tasks/aplicadas/`, actualiza el índice y la bitácora, y anuncia cuál es la siguiente tarea en cola.
+  7. **Suma al Contexto Global**: Todas las tareas aplicadas quedan archivadas en `.ia/mvp/tasks/aplicadas/`, sirviendo de contexto fundacional para los comandos de fixes técnicos posteriores.
 
 ### 1. Importar Contexto Histórico (`import-context`)
 Cuando tienes fixes antiguos documentados en texto libre (Markdown o formatos YAML antiguos) y quieres integrarlos en el historial estructurado de este proyecto:
@@ -175,7 +222,7 @@ Cuando tienes fixes antiguos documentados en texto libre (Markdown o formatos YA
 ### 2. Diseño de la Solución Técnica (`generate-fix`)
 Cuando se reporta un nuevo problema o requerimiento técnico:
 - **Comando**: `/generate-fix <descripción del problema>`
-- **Acción**: La IA deduce el módulo (scope) afectado en tu base de código, crea las carpetas de salida correspondientes en `.ia/results/fixes/<scope>/` si no existen (copiando las plantillas de `ejecuciones.md` e `impacto-documentacion-funcional.md`), genera un identificador único secuencial y un hash aleatorio, escribe un borrador estructurado en YAML bajo `.ia/results/fixes/<scope>/pending/` detallando el plan sugerido, las restricciones de seguridad y el plan de pruebas, e inserta la fila correspondiente en el índice maestro `00-indice.md`.
+- **Acción**: La IA deduce el módulo (scope) afectado en tu base de código aprovechando el contexto generado en las tareas del MVP, crea las carpetas de salida correspondientes en `.ia/results/fixes/<scope>/` si no existen (copiando las plantillas de `ejecuciones.md` e `impacto-documentacion-funcional.md`), genera un identificador único secuencial y un hash aleatorio, escribe un borrador estructurado en YAML bajo `.ia/results/fixes/<scope>/pending/` detallando el plan sugerido, las restricciones de seguridad y el plan de pruebas, e inserta la fila correspondiente en el índice maestro `00-indice.md`.
 
 ### 3. Programación y Validación (`apply-fix`)
 Cuando el desarrollador da luz verde para codificar la solución:
@@ -186,6 +233,7 @@ Cuando el desarrollador da luz verde para codificar la solución:
 Cuando se necesita extraer u obtener los casos de uso para verificar la calidad de un módulo/proyecto específico:
 - **Comando**: `/test-cases <nombre_del_proyecto>`
 - **Acción**: La IA localiza el proyecto indicado (usando `fixes-config.yaml` o buscando carpetas), analiza su estructura y código fuente (vistas, controladores, endpoints y archivos de prueba), e identifica los casos de uso principales, flujos normales y escenarios de borde. Genera y guarda un reporte detallado en Markdown en `.ia/results/tests/<proyecto>/casos-uso-testers.md` y muestra los resultados estructurados en el chat.
+
 
 ---
 

@@ -28,6 +28,7 @@ instructions: |
        - Vistas y componentes principales (ej: `pages/`, `components/`, `views/`).
        - Archivos de pruebas existentes (ej: `*.test.tsx`, `*.spec.ts`, `*.cy.ts`) que a menudo describen flujos de usuario explícitos.
        - Archivos de configuración o documentación técnica en la carpeta.
+       - **Tareas del MVP**: Si existen tareas aplicadas en `.ia/mvp/tasks/aplicadas/`, consúltalas para extraer los criterios de aceptación (`acceptance_criteria`), casos límite (`edge_cases_to_cover`) y notas de QA definidos durante la fase de planning.
 
   3. **Identificar Casos de Uso**:
      - Deduce los flujos y acciones del usuario o del sistema (caminos felices, límites y flujos de error).

@@ -31,6 +31,10 @@ const dirsToCreate = [
   path.join(iaDir, 'shared', 'fixes', 'templates'),
   path.join(iaDir, 'results', 'fixes'),
   path.join(iaDir, 'results', 'tests'),
+  path.join(iaDir, 'mvp', 'tasks', 'pendientes'),
+  path.join(iaDir, 'mvp', 'tasks', 'aplicadas'),
+  path.join(agentDir, 'skills', 'planning'),
+  path.join(agentDir, 'skills', 'apply-planning-task'),
   path.join(agentDir, 'skills', 'generate-fix'),
   path.join(agentDir, 'skills', 'apply-fix'),
   path.join(agentDir, 'skills', 'import-context'),
@@ -47,6 +51,8 @@ dirsToCreate.forEach(dir => {
 
 // Copiar prompts base
 const prompts = [
+  'planning-prompt.yaml',
+  'apply-planning-task-prompt.yaml',
   'generate-fix-prompt.yaml',
   'apply-fix-prompt.yaml',
   'import-context-prompt.yaml',
@@ -71,7 +77,10 @@ const templates = [
   'ejecuciones.yaml',
   'impacto-documentacion-funcional.md',
   'impacto-documentacion-funcional.yaml',
-  'casos-uso-testers.md'
+  'casos-uso-testers.md',
+  'mvp-task-template.yaml',
+  '00-indice-mvp.md',
+  'ejecuciones-mvp.md'
 ];
 
 templates.forEach(template => {
@@ -97,6 +106,16 @@ function getMarkdownPath(absolutePath) {
 
 // Crear adaptadores de skill
 const skillDefinitions = {
+  'planning': {
+    name: 'planning',
+    description: 'Lee la documentación del proyecto y, como equipo completo de ingeniería de desarrollo, genera las tareas ordenadas y estandarizadas del MVP bajo .ia/mvp/tasks/pendientes/ e indexa en 00-indice.md',
+    promptFile: 'planning-prompt.yaml'
+  },
+  'apply-planning-task': {
+    name: 'apply-planning-task',
+    description: 'Detecta automáticamente la siguiente tarea pendiente del MVP en orden de ejecución (o la tarea especificada), codifica la solución, crea pruebas unitarias, ejecuta validaciones y solicita la revisión y confirmación del desarrollador antes de marcarla como aplicada.',
+    promptFile: 'apply-planning-task-prompt.yaml'
+  },
   'import-prototype': {
     name: 'import-prototype',
     description: 'Implementa prototipos fieles en web React, desktop React con Tauri y móvil React Native, ubicando cada pantalla en su app y reutilizando lo existente. No modifica la capa Tauri.',
@@ -153,6 +172,8 @@ Para ejecutar esta skill, debes leer y seguir estrictamente las instrucciones de
 
 // Copiar comandos de Claude Code si existen en la raíz del paquete
 const commands = [
+  'planning.md',
+  'apply-planning-task.md',
   'generate-fix.md',
   'apply-fix.md',
   'import-context.md',
@@ -182,23 +203,30 @@ commands.forEach(cmd => {
 
 // Crear índice general del agente
 const indexDest = path.join(agentDir, '00-index.md');
-const indexContent = `# Índice de Skills de Fixes Técnicos
+const indexContent = `# Índice de Skills y Flujo de Trabajo de Agentes
 
-Este índice describe las skills de fixes disponibles para el agente de IA en este proyecto y su orden de uso sugerido.
+Este índice describe las skills y comandos disponibles para el agente de IA en este proyecto y su orden recomendado de ejecución.
 
-## Relación de Skills
+## Ciclo de Construcción y Mantenimiento
 
-- **[import-prototype](skills/import-prototype/SKILL.md)**: Distribuye prototipos entre web, desktop y móvil, reutilizando cada app sin sobreingeniería ni cambios a la capa Tauri.
+### 1. Fase Inicial: Planificación y Construcción del MVP
+- **[planning](skills/planning/SKILL.md)** (\`/planning\`): Uno de los primeros comandos a ejecutar en un proyecto nuevo. Lee la documentación existente y, actuando como un equipo completo de ingeniería (Arquitectura, Backend, Frontend, QA, DevOps), genera las tareas ordenadas del MVP en \`.ia/mvp/tasks/pendientes/\`.
+- **[apply-planning-task](skills/apply-planning-task/SKILL.md)** (\`/apply-planning-task\`): Selecciona automáticamente la siguiente tarea en orden estricto de ejecución, programa el código, crea pruebas unitarias, ejecuta validaciones y se detiene para que el desarrollador revise el código y confirme los cambios antes de moverla a \`.ia/mvp/tasks/aplicadas/\`.
 
-1. **[generate-fix](skills/generate-fix/SKILL.md)**: Analiza el problema, identifica o crea el scope del código, y genera un borrador de fix en YAML bajo la carpeta del scope en estado \`pending\`.
-2. **[apply-fix](skills/apply-fix/SKILL.md)**: Lee un fix por clave/hash, aplica los cambios de código, ejecuta las pruebas de validación, y si todo sale bien, lo mueve a \`implemented\` y registra la ejecución.
-3. **[import-context](skills/import-context/SKILL.md)**: Importa y migra fixes legados de otra carpeta al nuevo formato de forma inteligente.
-4. **[test-cases](skills/test-cases/SKILL.md)**: Identifica un proyecto por su nombre, escanea su código fuente y genera/extrae los casos de uso para los testers en Markdown.
+### 2. Fase de Integración de Prototipos y Contexto
+- **[import-prototype](skills/import-prototype/SKILL.md)** (\`/import-prototype\`): Distribuye prototipos entre web, desktop y móvil, reutilizando cada app sin sobreingeniería ni cambios a la capa Tauri.
+- **[import-context](skills/import-context/SKILL.md)** (\`/import-context\`): Importa y migra fixes legados de otra carpeta al nuevo formato de forma inteligente.
+
+### 3. Fase de Mantenimiento y Fixes Técnicos (Aprovecha el Contexto del MVP)
+- **[generate-fix](skills/generate-fix/SKILL.md)** (\`/generate-fix\`): Analiza un bug o refactor aprovechando el contexto generado en las tareas del MVP, crea el borrador en YAML bajo \`.ia/results/fixes/<proyecto>/pending/\` e indexa en \`00-indice.md\`.
+- **[apply-fix](skills/apply-fix/SKILL.md)** (\`/apply-fix\`): Aplica los cambios de código, ejecuta pruebas unitarias y validaciones, y tras el éxito, mueve el fix a \`implemented/\`.
+- **[test-cases](skills/test-cases/SKILL.md)** (\`/test-cases\`): Identifica un proyecto por su nombre, escanea su código fuente y genera/extrae casos de uso para los testers en Markdown.
 
 ---
 
 ## Estructura de Carpetas
 
+- **Tareas MVP (Pendientes y Aplicadas)**: \`${path.relative(projectRoot, path.join(iaDir, 'mvp', 'tasks'))}\`
 - **Configuración y Prompts Compartidos**: \`${path.relative(projectRoot, path.join(iaDir, 'shared', 'fixes'))}\`
 - **Plantillas Autocontenidas**: \`${path.relative(projectRoot, path.join(iaDir, 'shared', 'fixes', 'templates'))}\`
 - **Resultados de Fixes**: \`${path.relative(projectRoot, path.join(iaDir, 'results', 'fixes'))}\`

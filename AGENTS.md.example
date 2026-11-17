@@ -14,10 +14,20 @@ El agente de IA (tú) debe leer y seguir directamente las instrucciones contenid
 
 Cuando se invocan las skills o comandos equivalentes, el agente debe leer el prompt YAML correspondiente:
 
+### 0. `/planning` (o la skill `planning`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/planning-prompt.yaml](file:///.ia/shared/fixes/planning-prompt.yaml)`
+- **Ejecución**: Verifica que el proyecto esté definido leyendo la documentación en `docs/`, `documentation/` o `README.md`. Asumiendo el rol de un equipo completo de ingeniería (Arquitectura, Backend, Frontend, QA, DevOps), descompone el MVP en tareas atómicas y ordenadas bajo `.ia/mvp/tasks/pendientes/TASK-<XX>-<slug>.yaml` y genera el índice maestro en `.ia/mvp/tasks/00-indice.md`.
+
+### 0.1. `/apply-planning-task [task_id]` (o la skill `apply-planning-task`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/apply-planning-task-prompt.yaml](file:///.ia/shared/fixes/apply-planning-task-prompt.yaml)`
+- **Ejecución**: Selecciona automáticamente la siguiente tarea pendiente en orden secuencial (o la tarea especificada), programa el código respetando las rutas permitidas, crea y ejecuta las pruebas unitarias automáticas, y presenta los cambios al desarrollador para **revisar el código y confirmar los cambios**. Tras la confirmación, actualiza la tarea, la mueve a `.ia/mvp/tasks/aplicadas/`, actualiza el índice y la bitácora, sumando este contexto al proyecto para los futuros fixes.
+
 ### 1. `/generate-fix` (o la skill `generate-fix`)
 - **Acción**: Lee las instrucciones detalladas en:
   `[.ia/shared/fixes/generate-fix-prompt.yaml](file:///.ia/shared/fixes/generate-fix-prompt.yaml)`
-- **Ejecución**: Analiza el problema, infiere el módulo (scope), crea la subcarpeta del módulo en `.ia/results/fixes/<scope>/`, crea los archivos de bitácora vacíos a partir de las plantillas de ser necesario, genera el archivo del fix YAML (en estado `pending` y con formato original) y añade la entrada correspondiente al índice `.ia/results/fixes/00-indice.md`.
+- **Ejecución**: Analiza el problema aprovechando el contexto generado en `.ia/mvp/tasks/aplicadas/`, infiere el módulo (scope), crea la subcarpeta del módulo en `.ia/results/fixes/<scope>/`, crea los archivos de bitácora vacíos a partir de las plantillas de ser necesario, genera el archivo del fix YAML (en estado `pending` y con formato original) y añade la entrada correspondiente al índice `.ia/results/fixes/00-indice.md`.
 
 ### 2. `/apply-fix <hash>` (o la skill `apply-fix`)
 - **Acción**: Lee las instrucciones detalladas en:
@@ -33,5 +43,6 @@ Cuando se invocan las skills o comandos equivalentes, el agente debe leer el pro
 - **Acción**: Lee las instrucciones detalladas en:
   `[.ia/shared/fixes/test-cases-prompt.yaml](file:///.ia/shared/fixes/test-cases-prompt.yaml)`
 - **Ejecución**: Localiza el proyecto indicado, analiza su estructura y código fuente (vistas, controladores, endpoints y pruebas), e identifica los casos de uso principales, flujos normales y escenarios de borde. Genera y guarda un reporte detallado en Markdown en `.ia/results/tests/<proyecto>/casos-uso-testers.md` y muestra los resultados estructurados en el chat.
+
 
 

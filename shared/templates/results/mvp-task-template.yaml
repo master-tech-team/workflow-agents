@@ -1,0 +1,67 @@
+task_id: "{{TASK_ID}}"
+execution_order: {{EXECUTION_ORDER}}
+status: "pending"
+project:
+  key: "{{PROJECT_KEY}}"
+  layer: "{{PROJECT_LAYER}}"
+  framework: "{{FRAMEWORK}}"
+title: "{{TITLE}}"
+summary: |
+  {{SUMMARY}}
+engineering_roles:
+  architecture: |
+    {{ARCHITECTURE_NOTES}}
+  backend: |
+    {{BACKEND_NOTES}}
+  frontend: |
+    {{FRONTEND_NOTES}}
+  qa: |
+    {{QA_NOTES}}
+  devops: |
+    {{DEVOPS_NOTES}}
+scope:
+  affected_paths:
+    - "{{AFFECTED_PATH_1}}"
+  allowed_changes:
+    - "{{ALLOWED_CHANGE_1}}"
+  out_of_scope:
+    - "{{OUT_OF_SCOPE_1}}"
+prerequisites:
+  tasks: []
+  environment: []
+implementation:
+  strategy:
+    - "{{STRATEGY_STEP_1}}"
+  steps:
+    - "{{MECHANICAL_STEP_1}}"
+    - "{{MECHANICAL_STEP_2}}"
+security:
+  considerations:
+    - "Validar entradas y sanitizar datos."
+  forbidden:
+    - "No hardcodear credenciales ni claves secretas."
+quality_and_testing:
+  unit_tests_required:
+    - "{{TEST_FILE_1}}"
+  edge_cases_to_cover:
+    - "{{EDGE_CASE_1}}"
+validation:
+  commands:
+    - "{{VALIDATION_CMD_1}}"
+  manual_checks:
+    - "{{MANUAL_CHECK_1}}"
+  acceptance_criteria:
+    - "{{ACCEPTANCE_CRITERIA_1}}"
+rollback:
+  plan:
+    - "Descartar cambios no guardados con git checkout o git restore."
+implementation_record:
+  applied_at: null
+  applied_by: null
+  git_branch: null
+  commit_hash: null
+  modified_files: []
+  validations_run: []
+  result: null
+  notes: null
+  user_review_confirmed: false
