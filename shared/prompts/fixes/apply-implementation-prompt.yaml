@@ -115,6 +115,10 @@ instructions: |
     - `mode: none` o sin configuración: solo integra y sube; el despliegue queda para el desarrollador.
     - `manual_scopes`: scopes que no se despliegan por comando (p. ej. apps móviles de tienda); se
       reportan como pendiente manual.
+    - Scopes afectados: no uses solo el `scope` de cada fix. Toma también cada ruta de
+      `implementation_record.modified_files` de los fixes y asígnala al proyecto de
+      `fixes-config.yaml` → `projects` cuyo `path` sea el prefijo más largo (un fix de un frontend puede
+      tocar una función del backend). Un scope sin comando y con `default_command: null` no se despliega.
     - Guarda en `release.mode` y `release.targets` lo que se va a ejecutar.
   - Presenta el resumen del release: fixes incluidos, commits, ramas a integrar
     (`<git.branch>` → `<base_branch>` → `<production_branch>`), despliegues o pipeline, pasos manuales
