@@ -242,7 +242,9 @@ Cuando una funcionalidad completa requiere varios fixes (base de datos, backend,
 - **`/apply-implementation [nombre] [one|release]`**: si la rama `feature/<nombre>` no existe, la crea desde la rama base; si no es la rama actual, se cambia sola (se detiene si hay cambios sin commit). Aplica los fixes pendientes en orden con `apply-fix`, hace un commit por fix (`Implementation: <nombre>` / `Fix: <fix_id>` en el cuerpo) y sube la rama. Se detiene en pasos manuales (credenciales, proveedores, tiendas) hasta que el desarrollador confirma. Incorpora al plan los fixes derivados que genere `apply-fix` (p. ej. alineación de documentación). Al completar todo y con confirmación explícita: integra `feature/<nombre>` → rama base → rama de producción (solo fast-forward), sube y despliega según `implementations.release` de `fixes-config.yaml` (`ci`, `command` o `none`).
 - **`/show-implementations [all|nombre]`**: lista las implementaciones con estado, avance (`5/10 (50 %)`), rama, siguiente fix y bloqueos, o el detalle de una. Solo lectura.
 
-Configuración en `fixes-config.yaml` (ver `fixes-config.yaml.example`): `implementations.base_branch`, `production_branch`, `branch_prefix` y `release` (modo y comandos de despliegue por scope).
+Configuración en `fixes-config.yaml` (ver `fixes-config.yaml.example`): `implementations.base_branch`, `production_branch`, `branch_prefix`, `max_fixes_per_session`, `subagent_model` y `release` (modo y comandos de despliegue por scope).
+
+**Control del contexto y del consumo de tokens**: cada sesión de `/apply-implementation` aplica como máximo `max_fixes_per_session` fixes (2 por defecto) y luego pide continuar en un chat nuevo o tras `/clear`; el manifiesto permite retomar sin perder nada. En agentes con subagentes (Claude Code), cada fix se aplica en un subagente nuevo y la conversación principal solo conserva su resumen. Los logs se consultan siempre filtrados.
 
 
 ---

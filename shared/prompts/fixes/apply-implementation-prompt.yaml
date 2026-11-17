@@ -7,7 +7,11 @@ inputs:
     required: false
   mode:
     type: string
-    description: "'continue' (default): aplica fixes hasta terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo."
+    description: "'continue' (default): aplica fixes hasta el límite de la sesión, terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo."
+    required: false
+  max_fixes:
+    type: integer
+    description: "Máximo de fixes a aplicar en esta sesión. Sobrescribe implementations.max_fixes_per_session de fixes-config.yaml (default 2)."
     required: false
   output_path:
     type: string
@@ -23,6 +27,16 @@ instructions: |
   - Todo lo que publica hacia afuera (push a la rama de producción, despliegues) requiere confirmación
     explícita del desarrollador en esta misma ejecución.
   - Respeta las convenciones de commits y de atribución del repositorio (CLAUDE.md / AGENTS.md).
+  - Cuida el contexto: una implementación puede tener muchos fixes y el costo de cada turno crece con
+    todo lo acumulado en la conversación. Por eso:
+    - Cada sesión aplica como máximo `max_fixes` fixes (input) o
+      `implementations.max_fixes_per_session` (fixes-config.yaml), default 2. `mode: one` equivale a 1.
+      El manifiesto permite retomar en una sesión nueva sin perder nada.
+    - Si el agente soporta subagentes, cada fix se aplica en un subagente (paso 5) y en esta
+      conversación solo queda su resumen.
+    - Nunca vuelques logs completos al contexto: usa salidas filtradas (`gh run view <id> --log-failed`
+      con grep o tail, resúmenes de pruebas, `git diff --stat`). Lee archivos por secciones, no completos,
+      cuando solo necesitas una parte.
 
   ### 1. Resolver la implementación
   - Ruta base: `output_path` o `.ia/results`.
@@ -31,7 +45,9 @@ instructions: |
   - Si no se recibió: si hay exactamente una con estado `planned`, `in_progress`, `blocked` o
     `ready_to_release`, úsala; si hay varias, muéstralas (como /show-implementations) y pide elegir.
   - Si su estado es `released` o `canceled`, infórmalo y termina.
-  - Lee `fixes-config.yaml` (sección `implementations`) para `release` y los defaults de ramas.
+  - Lee `fixes-config.yaml` (sección `implementations`) para `release`, los defaults de ramas,
+    `max_fixes_per_session` (default 2) y `subagent_model` (opcional).
+  - Inicia el contador de la sesión: `aplicados_en_sesion = 0`.
 
   ### 2. Preparar la rama de trabajo
   - Verifica `git status --porcelain`. Si hay cambios sin commit, muéstralos y detente: el desarrollador
@@ -76,9 +92,27 @@ instructions: |
 
   ### 5. Aplicar el fix
   - Anuncia: "Aplicando fix <orden>/<total>: <hash> — <título>".
-  - Ejecuta la skill `apply-fix` siguiendo estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml` con
-    `fix_key` = hash. Todas sus reglas aplican (alcance permitido, pruebas, validaciones, bitácora,
-    evaluación de documentación funcional).
+  - **Con subagentes disponibles (Claude Code u otro agente que los soporte)**: lanza UN subagente nuevo
+    por fix (no reutilices uno anterior), con `subagent_model` si está configurado. Su encargo,
+    autocontenido:
+    - "Aplica el fix <hash> siguiendo estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml`, en el
+      repositorio <ruta>, rama actual <git.branch>."
+    - "No hagas commits, push ni cambios de rama. No modifiques el manifiesto de la implementación."
+    - "Si necesitas una decisión del desarrollador (salir del alcance, un paso manual, ambigüedad del
+      brief), detente sin dejar cambios a medias que no puedas describir y devuelve
+      `resultado: necesita_decision` con la pregunta concreta y las opciones."
+    - "Usa salidas de logs filtradas; no leas archivos completos si no hace falta."
+    - "Devuelve como máximo 20 líneas: `resultado` (exito | fallo | necesita_decision), archivos
+      modificados (lista), validaciones ejecutadas con su resultado, fixes derivados creados (hash y
+      título), y notas o la pregunta."
+    Al recibir el resumen, no confíes solo en él: verifica que el YAML del fix esté en `implemented/` con
+    `status: implemented` y revisa `git status --porcelain`.
+    - Si devuelve `necesita_decision`: pregunta al desarrollador y lanza un subagente nuevo con el mismo
+      encargo más la decisión tomada.
+  - **Sin subagentes**: ejecuta la skill `apply-fix` en esta misma conversación siguiendo
+    estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml` con `fix_key` = hash.
+  - En ambos casos aplican todas las reglas de apply-fix (alcance permitido, pruebas, validaciones,
+    bitácora, evaluación de documentación funcional).
   - Si apply-fix no termina con éxito (validaciones fallidas, necesita salir de su alcance, el
     desarrollador lo detiene): marca el fix `failed` con la causa en `notes`, evento `fix_failed`,
     estado `blocked`. No hagas commit del código a medias; deja los cambios en el árbol para que el
@@ -100,7 +134,12 @@ instructions: |
     siguiente commit (o en el de cierre); no reescribas el commit recién creado.
   - `git push` de la rama de trabajo (respaldo y para poder retomar desde otra máquina).
   - Reporta el avance: "<implemented>/<total> fixes · siguiente: <hash> — <título>".
-  - Si `mode` es `one`, termina aquí. Si es `continue`, vuelve al paso 4.
+  - Incrementa `aplicados_en_sesion`. Si llegó al límite de la sesión (`mode: one` → 1) y aún quedan
+    fixes: termina con el mensaje "Avance <implemented>/<total>. Límite de <n> fixes por sesión
+    alcanzado: abre un chat nuevo (o usa /clear) y ejecuta `/apply-implementation <nombre>` para
+    continuar." Si no, vuelve al paso 4.
+  - El release (paso 7) no cuenta para el límite, pero si en esta sesión ya se aplicaron fixes, sugiere
+    hacer el release en una sesión nueva salvo que el desarrollador prefiera seguir.
 
   ### 7. Cierre y release
   - Requisitos: todos los fixes `implemented` o `skipped` y todos los pasos manuales `done` o
