@@ -4,7 +4,7 @@ Este proyecto utiliza el flujo de trabajo unificado de **Skills-Fixes** para ges
 
 ## Registro de Comandos en Claude Code
 
-Para habilitar los comandos rápidos `/planning`, `/apply-planning-task`, `/generate-fix`, `/apply-fix`, `/import-context`, `/test-cases` e `/import-prototype` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:
+Para habilitar los comandos rápidos `/planning`, `/apply-planning-task`, `/generate-fix`, `/apply-fix`, `/import-context`, `/test-cases`, `/import-prototype`, `/generate-implementation`, `/apply-implementation` y `/show-implementations` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:
 
 ```bash
 mkdir -p .claude/commands
@@ -38,5 +38,16 @@ Al ejecutar cualquiera de las acciones, debes leer los prompts base en formato Y
 
 - **Generar Casos de Uso (`/test-cases <proyecto>`)**: Lee y sigue las instrucciones de:
   `[.ia/shared/fixes/test-cases-prompt.yaml](file:///.ia/shared/fixes/test-cases-prompt.yaml)`
+
+- **Planificar una Implementación (`/generate-implementation [nombre] <descripción>`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/generate-implementation-prompt.yaml](file:///.ia/shared/fixes/generate-implementation-prompt.yaml)`
+  *Agrupa varios fixes en una funcionalidad con nombre corto y manifiesto de control.*
+
+- **Aplicar una Implementación (`/apply-implementation [nombre] [one|release]`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/apply-implementation-prompt.yaml](file:///.ia/shared/fixes/apply-implementation-prompt.yaml)`
+  *Trabaja en la rama `feature/<nombre>`, un commit por fix; al terminar integra, sube y despliega previa confirmación.*
+
+- **Ver Implementaciones (`/show-implementations [all|nombre]`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/show-implementations-prompt.yaml](file:///.ia/shared/fixes/show-implementations-prompt.yaml)`
 
 

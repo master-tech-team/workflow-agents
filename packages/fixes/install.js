@@ -31,6 +31,7 @@ const dirsToCreate = [
   path.join(iaDir, 'shared', 'fixes', 'templates'),
   path.join(iaDir, 'results', 'fixes'),
   path.join(iaDir, 'results', 'tests'),
+  path.join(iaDir, 'results', 'implementations'),
   path.join(iaDir, 'mvp', 'tasks', 'pendientes'),
   path.join(iaDir, 'mvp', 'tasks', 'aplicadas'),
   path.join(agentDir, 'skills', 'planning'),
@@ -40,6 +41,9 @@ const dirsToCreate = [
   path.join(agentDir, 'skills', 'import-context'),
   path.join(agentDir, 'skills', 'test-cases'),
   path.join(agentDir, 'skills', 'import-prototype'),
+  path.join(agentDir, 'skills', 'generate-implementation'),
+  path.join(agentDir, 'skills', 'apply-implementation'),
+  path.join(agentDir, 'skills', 'show-implementations'),
   path.join(agentDir, 'commands')
 ];
 
@@ -57,7 +61,10 @@ const prompts = [
   'apply-fix-prompt.yaml',
   'import-context-prompt.yaml',
   'test-cases-prompt.yaml',
-  'import-prototype-prompt.yaml'
+  'import-prototype-prompt.yaml',
+  'generate-implementation-prompt.yaml',
+  'apply-implementation-prompt.yaml',
+  'show-implementations-prompt.yaml'
 ];
 
 prompts.forEach(prompt => {
@@ -80,7 +87,9 @@ const templates = [
   'casos-uso-testers.md',
   'mvp-task-template.yaml',
   '00-indice-mvp.md',
-  'ejecuciones-mvp.md'
+  'ejecuciones-mvp.md',
+  'implementation-template.yaml',
+  '00-implementaciones.md'
 ];
 
 templates.forEach(template => {
@@ -140,6 +149,21 @@ const skillDefinitions = {
     name: 'test-cases',
     description: 'Identifica un proyecto/módulo del espacio de trabajo por su nombre, escanea su código fuente y genera/extrae los casos de uso principales y de borde para que los testers los validen',
     promptFile: 'test-cases-prompt.yaml'
+  },
+  'generate-implementation': {
+    name: 'generate-implementation',
+    description: 'Planifica una funcionalidad completa como implementación con nombre corto (ej. renta-departamentos): genera vía generate-fix o adopta los fixes que la componen, los ordena por dependencias, registra pasos manuales y crea su manifiesto en .ia/results/implementations/<nombre>/',
+    promptFile: 'generate-implementation-prompt.yaml'
+  },
+  'apply-implementation': {
+    name: 'apply-implementation',
+    description: 'Comienza o continúa una implementación: crea o se cambia a su rama feature/<nombre>, aplica sus fixes en orden vía apply-fix con un commit por fix, se detiene en pasos manuales y al completar integra hacia la rama base y la de producción, sube y despliega previa confirmación',
+    promptFile: 'apply-implementation-prompt.yaml'
+  },
+  'show-implementations': {
+    name: 'show-implementations',
+    description: 'Muestra las implementaciones en curso con su estado, avance en fixes (ej. 5/10), rama, siguiente fix y bloqueos. Solo lectura',
+    promptFile: 'show-implementations-prompt.yaml'
   }
 };
 
@@ -178,7 +202,10 @@ const commands = [
   'apply-fix.md',
   'import-context.md',
   'test-cases.md',
-  'import-prototype.md'
+  'import-prototype.md',
+  'generate-implementation.md',
+  'apply-implementation.md',
+  'show-implementations.md'
 ];
 
 commands.forEach(cmd => {
@@ -222,6 +249,11 @@ Este índice describe las skills y comandos disponibles para el agente de IA en 
 - **[apply-fix](skills/apply-fix/SKILL.md)** (\`/apply-fix\`): Aplica los cambios de código, ejecuta pruebas unitarias y validaciones, y tras el éxito, mueve el fix a \`implemented/\`.
 - **[test-cases](skills/test-cases/SKILL.md)** (\`/test-cases\`): Identifica un proyecto por su nombre, escanea su código fuente y genera/extrae casos de uso para los testers en Markdown.
 
+### 4. Implementaciones (funcionalidades de varios fixes)
+- **[generate-implementation](skills/generate-implementation/SKILL.md)** (\`/generate-implementation\`): Planifica una funcionalidad completa con un nombre corto (ej. \`renta-departamentos\`), genera o adopta sus fixes en orden de dependencias y crea su manifiesto de control.
+- **[apply-implementation](skills/apply-implementation/SKILL.md)** (\`/apply-implementation\`): Comienza o continúa la implementación en su rama \`feature/<nombre>\` (la crea o se cambia a ella), aplica los fixes con un commit por fix y, al terminar, integra, sube y despliega a producción previa confirmación.
+- **[show-implementations](skills/show-implementations/SKILL.md)** (\`/show-implementations\`): Muestra las implementaciones en curso y su avance (ej. 5/10).
+
 ---
 
 ## Estructura de Carpetas
@@ -231,6 +263,7 @@ Este índice describe las skills y comandos disponibles para el agente de IA en 
 - **Plantillas Autocontenidas**: \`${path.relative(projectRoot, path.join(iaDir, 'shared', 'fixes', 'templates'))}\`
 - **Resultados de Fixes**: \`${path.relative(projectRoot, path.join(iaDir, 'results', 'fixes'))}\`
 - **Resultados de Casos de Uso**: \`${path.relative(projectRoot, path.join(iaDir, 'results', 'tests'))}\`
+- **Implementaciones**: \`${path.relative(projectRoot, path.join(iaDir, 'results', 'implementations'))}\`
 `;
 
 fs.writeFileSync(indexDest, indexContent, 'utf-8');

@@ -1,0 +1,109 @@
+name: generate-implementation
+description: "Planifica una funcionalidad completa como una implementación: le asigna un nombre corto, genera (vía generate-fix) o adopta los fixes que la componen, los ordena por dependencias, registra los pasos manuales y crea su manifiesto de control bajo .ia/results/implementations/<nombre>/"
+inputs:
+  implementation_name:
+    type: string
+    description: "Nombre corto de la implementación en kebab-case (ej: renta-departamentos). Si no se indica, la IA propone uno."
+    required: false
+  description:
+    type: string
+    description: "Descripción funcional de lo que debe entregar la implementación completa."
+    required: true
+  adopt_fixes:
+    type: array
+    items:
+      type: string
+    description: "Hashes o IDs de fixes ya existentes (pending o implemented) que forman parte de la implementación y deben adoptarse en lugar de generarse."
+    required: false
+  base_branch:
+    type: string
+    description: "Rama de integración de la que nacerá la rama de trabajo. Por defecto la de fixes-config.yaml (implementations.base_branch) o 'dev'."
+    required: false
+  output_path:
+    type: string
+    description: "Ruta base de resultados. Por defecto: .ia/results"
+    required: false
+
+instructions: |
+  Una implementación es la capa de control sobre varios fixes que juntos entregan una funcionalidad
+  completa. Este comando NO escribe código de la aplicación ni crea la rama de trabajo (eso ocurre al
+  primer /apply-implementation). Solo planifica, genera o adopta fixes y escribe el manifiesto.
+
+  ### 1. Inicialización
+  - Ruta base: `output_path` o `.ia/results`. Carpeta de implementaciones: `<base>/implementations/`.
+  - Lee `fixes-config.yaml` de la raíz del repositorio si existe. La sección opcional `implementations`
+    puede definir: `base_branch` (default 'dev'), `production_branch` (default 'main'),
+    `branch_prefix` (default 'feature/') y `release` (ver apply-implementation).
+  - Si no existe `<base>/implementations/00-implementaciones.md`, créalo desde la plantilla
+    `.ia/shared/fixes/templates/00-implementaciones.md`.
+  - Lee `.ia/results/fixes/00-indice.md` y, si existen, las tareas del MVP en `.ia/mvp/tasks/aplicadas/`
+    como contexto arquitectónico.
+
+  ### 2. Nombre de la implementación
+  - Reglas: kebab-case, solo `a-z`, `0-9` y `-`; de 2 a 4 palabras; máximo 30 caracteres; en el idioma
+    del equipo; describe el resultado de negocio, no la técnica (bien: `renta-departamentos`,
+    `pagos-domiciliados`; mal: `fix-leases-table`, `implementacion-1`).
+  - Si se recibió `implementation_name`, valídalo contra las reglas. Si no cumple, propón una corrección.
+  - Si no se recibió, propón uno a partir de `description`.
+  - Debe ser único: no puede existir `<base>/implementations/<nombre>/` ni la rama
+    `<branch_prefix><nombre>` (local o remota: `git branch -a --list "*<branch_prefix><nombre>"`).
+
+  ### 3. Análisis y plan de fixes
+  - Analiza la descripción contra el código del repositorio y define los fixes necesarios. Cada fix debe
+    ser atómico, de un solo scope (`fixes-config.yaml` → `projects`) y aplicable por sí solo con /apply-fix.
+  - Ordénalos por dependencias técnicas, en este orden de capas salvo que el proyecto indique otro:
+    1) base de datos / migraciones; 2) backend / funciones / integraciones; 3) tipos o artefactos
+    compartidos generados a partir del esquema; 4) frontends y apps; 5) herramientas de venta,
+    documentación o marketing; 6) lo que expone la funcionalidad al público (registro, landing, flags)
+    al final.
+  - Para cada fix define `depends_on` con los hashes de los fixes de los que depende realmente
+    (no basta con el orden: dos frontends que solo dependen de la BD pueden ir en paralelo).
+  - Identifica los pasos manuales que un agente no puede o no debe hacer (crear cuentas o
+    credenciales en proveedores, cargar secretos, configurar precios, publicar en tiendas, aprobar
+    cambios legales) y asígnales `before_fix` (el primer fix que los necesita) o `null` si solo son
+    requisito del release.
+
+  ### 4. Adopción de fixes existentes
+  - Para cada valor de `adopt_fixes`, busca el YAML del fix en `.ia/results/fixes/**` por hash o fix_id.
+  - Si no existe, informa y omítelo. Si existe, agrégalo al plan con `origin: adopted` y su estado
+    real según su carpeta (`pending/` → pending, `implemented/` → implemented). Para los ya
+    implementados, busca el commit con `git log --all --grep "<fix_id o hash>" --format=%h -1` y
+    regístralo en `commit` si aparece.
+  - Busca también fixes derivados de los adoptados (YAML cuyo `context.related_fixes` contenga el hash
+    de un fix adoptado, típicamente "Alinear documentación funcional") y adóptalos con
+    `origin: derived` y `parent: <hash>`, colocados justo después de su padre.
+
+  ### 5. Confirmación del plan
+  - Antes de generar fixes nuevos, presenta al desarrollador: nombre, rama que se creará
+    (`<branch_prefix><nombre>`), tabla ordenada (orden, scope, título, depende de, origen) y pasos
+    manuales.
+  - Pide confirmación explícita. Si pide cambios, ajusta el plan y vuelve a presentarlo.
+
+  ### 6. Generación de los fixes nuevos
+  - Para cada fix planificado nuevo, ejecuta la skill `generate-fix` siguiendo estrictamente
+    `.ia/shared/fixes/generate-fix-prompt.yaml` con `module_name` = scope e `issue_description` = brief
+    del fix, en el orden del plan (así cada fix puede referenciar los hashes de sus dependencias en
+    `context.related_fixes`).
+  - Agrega a cada YAML generado o adoptado el campo `context.implementation: "<nombre>"` (si el YAML no
+    tiene `context`, créalo). No cambies ningún otro campo de los fixes adoptados.
+
+  ### 7. Manifiesto
+  - Crea `<base>/implementations/<nombre>/implementation.yaml` a partir de
+    `.ia/shared/fixes/templates/implementation-template.yaml`:
+    - `status: planned` (o `in_progress` si hay fixes adoptados ya implementados).
+    - `git.base_branch`, `git.production_branch` y `git.branch` desde la configuración.
+    - `fixes` en orden de ejecución con todos sus campos; `manual_steps`; `progress` calculado
+      (`implemented` = fixes en estado implemented; `total` = todos los fixes, sin contar skipped).
+    - Una entrada en `log` con `event: created` y otra `adopted_fix` por cada fix adoptado.
+  - Agrega la fila al índice `<base>/implementations/00-implementaciones.md`:
+    `| <nombre> | <status> | <implemented>/<total> | <rama> | <fecha> | - |`
+
+  ### 8. Respuesta final
+  - Informa el nombre, la ruta del manifiesto, la rama que se creará, el plan ordenado con su avance y
+    los pasos manuales.
+  - Indica el siguiente paso: `/apply-implementation <nombre>`.
+
+  ### Reglas
+  - No crees ramas, no hagas commits ni push en este comando.
+  - No modifiques código de la aplicación.
+  - Respeta los estándares del repositorio (CLAUDE.md / AGENTS.md).

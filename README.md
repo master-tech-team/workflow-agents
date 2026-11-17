@@ -23,6 +23,7 @@ Mantenido por **[Master Tech Team](https://mastertechteam.com)**.
   - [3. Programación y Validación (`apply-fix`)](#3-programación-y-validación-apply-fix)
   - [4. Casos de Uso para Testers (`test-cases`)](#4-casos-de-uso-para-testers-test-cases)
   - [5. Distribución de Prototipos (`import-prototype`)](#5-distribución-de-prototipos-import-prototype)
+  - [6. Implementaciones de varios fixes (`generate-implementation`, `apply-implementation`, `show-implementations`)](#6-implementaciones-de-varios-fixes)
 - [Esquema YAML de los Fixes](#esquema-yaml-de-los-fixes)
 - [Modelo de Seguridad](#modelo-de-seguridad)
 - [Licencia y Propiedad](#licencia-y-propiedad)
@@ -233,6 +234,15 @@ Cuando el desarrollador da luz verde para codificar la solución:
 Cuando se necesita extraer u obtener los casos de uso para verificar la calidad de un módulo/proyecto específico:
 - **Comando**: `/test-cases <nombre_del_proyecto>`
 - **Acción**: La IA localiza el proyecto indicado (usando `fixes-config.yaml` o buscando carpetas), analiza su estructura y código fuente (vistas, controladores, endpoints y archivos de prueba), e identifica los casos de uso principales, flujos normales y escenarios de borde. Genera y guarda un reporte detallado en Markdown en `.ia/results/tests/<proyecto>/casos-uso-testers.md` y muestra los resultados estructurados en el chat.
+
+### 6. Implementaciones de varios fixes
+Cuando una funcionalidad completa requiere varios fixes (base de datos, backend, frontends, documentación), se agrupan en una **implementación**: una capa de control con nombre corto, rama propia y avance medible, que permite retomar el trabajo en cualquier momento.
+
+- **`/generate-implementation [nombre-corto] <descripción> [adoptar: hash1 hash2]`**: propone o valida el nombre (kebab-case, 2 a 4 palabras, máx. 30 caracteres, p. ej. `renta-departamentos`), planifica los fixes ordenados por dependencias, presenta el plan para confirmación, los genera con `generate-fix` (o adopta los existentes) y crea el manifiesto `.ia/results/implementations/<nombre>/implementation.yaml`. No crea ramas ni commits.
+- **`/apply-implementation [nombre] [one|release]`**: si la rama `feature/<nombre>` no existe, la crea desde la rama base; si no es la rama actual, se cambia sola (se detiene si hay cambios sin commit). Aplica los fixes pendientes en orden con `apply-fix`, hace un commit por fix (`Implementation: <nombre>` / `Fix: <fix_id>` en el cuerpo) y sube la rama. Se detiene en pasos manuales (credenciales, proveedores, tiendas) hasta que el desarrollador confirma. Incorpora al plan los fixes derivados que genere `apply-fix` (p. ej. alineación de documentación). Al completar todo y con confirmación explícita: integra `feature/<nombre>` → rama base → rama de producción (solo fast-forward), sube y despliega según `implementations.release` de `fixes-config.yaml` (`ci`, `command` o `none`).
+- **`/show-implementations [all|nombre]`**: lista las implementaciones con estado, avance (`5/10 (50 %)`), rama, siguiente fix y bloqueos, o el detalle de una. Solo lectura.
+
+Configuración en `fixes-config.yaml` (ver `fixes-config.yaml.example`): `implementations.base_branch`, `production_branch`, `branch_prefix` y `release` (modo y comandos de despliegue por scope).
 
 
 ---

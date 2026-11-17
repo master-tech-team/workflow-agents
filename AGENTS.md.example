@@ -44,5 +44,20 @@ Cuando se invocan las skills o comandos equivalentes, el agente debe leer el pro
   `[.ia/shared/fixes/test-cases-prompt.yaml](file:///.ia/shared/fixes/test-cases-prompt.yaml)`
 - **Ejecución**: Localiza el proyecto indicado, analiza su estructura y código fuente (vistas, controladores, endpoints y pruebas), e identifica los casos de uso principales, flujos normales y escenarios de borde. Genera y guarda un reporte detallado en Markdown en `.ia/results/tests/<proyecto>/casos-uso-testers.md` y muestra los resultados estructurados en el chat.
 
+### 5. `/generate-implementation [nombre] <descripción>` (o la skill `generate-implementation`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/generate-implementation-prompt.yaml](file:///.ia/shared/fixes/generate-implementation-prompt.yaml)`
+- **Ejecución**: Agrupa varios fixes en una funcionalidad con nombre corto (ej. `renta-departamentos`), los genera o adopta en orden de dependencias y crea el manifiesto `.ia/results/implementations/<nombre>/implementation.yaml`. No crea ramas ni commits.
+
+### 6. `/apply-implementation [nombre] [one|release]` (o la skill `apply-implementation`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/apply-implementation-prompt.yaml](file:///.ia/shared/fixes/apply-implementation-prompt.yaml)`
+- **Ejecución**: Crea o se cambia a la rama `feature/<nombre>`, aplica los fixes en orden con un commit por fix y, al terminar y con confirmación explícita, integra hacia la rama base y la de producción, sube y despliega.
+
+### 7. `/show-implementations [all|nombre]` (o la skill `show-implementations`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/show-implementations-prompt.yaml](file:///.ia/shared/fixes/show-implementations-prompt.yaml)`
+- **Ejecución**: Muestra las implementaciones con su estado y avance en fixes (ej. `5/10`). Solo lectura.
+
 
 

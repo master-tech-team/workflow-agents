@@ -19,3 +19,22 @@ projects:
     path: "src/backend"
   - name: "shared"
     path: "src/shared"
+
+# ── Implementaciones (/generate-implementation, /apply-implementation, /show-implementations) ──
+# Opcional. Una implementación agrupa varios fixes que entregan una funcionalidad
+# completa y se trabaja en su propia rama <branch_prefix><nombre>.
+implementations:
+  base_branch: "dev"            # de aquí nace la rama de trabajo y aquí se integra primero
+  production_branch: "main"     # rama de producción; se actualiza por fast-forward desde base_branch
+  branch_prefix: "feature/"     # rama de trabajo: feature/<nombre>
+  release:
+    # ci      → el despliegue lo hace el pipeline al recibir production_branch
+    # command → se ejecutan los comandos de despliegue de los scopes tocados
+    # none    → solo integra y sube; el despliegue lo hace el equipo
+    mode: "none"
+    ci_workflow: null           # (mode ci) nombre del workflow a seguir, ej. "deploy.yml"
+    commands_by_scope:          # (mode command) scope → comando
+      backend: "npm run deploy --prefix src/backend"
+      frontend: "npm run deploy --prefix src/frontend"
+    default_command: null       # (mode command) para scopes sin entrada
+    manual_scopes: []           # scopes que se publican a mano (ej. apps de tienda)

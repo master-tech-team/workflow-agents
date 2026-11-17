@@ -1,0 +1,37 @@
+name: show-implementations
+description: "Muestra las implementaciones del repositorio con su estado, avance en fixes (ej. 5/10), rama, siguiente fix y bloqueos. Solo lectura."
+inputs:
+  filter:
+    type: string
+    description: "'active' (default): planned, in_progress, blocked y ready_to_release. 'all': incluye released y canceled. O el nombre de una implementación para ver su detalle."
+    required: false
+  output_path:
+    type: string
+    description: "Ruta base de resultados. Por defecto: .ia/results"
+    required: false
+
+instructions: |
+  Este comando es de solo lectura: no modifica archivos, no cambia de rama y no hace commits.
+
+  ### 1. Cargar implementaciones
+  - Ruta base: `output_path` o `.ia/results`. Lee cada `<base>/implementations/*/implementation.yaml`.
+  - Si no hay ninguna, informa que no existen implementaciones y sugiere `/generate-implementation`.
+
+  ### 2. Calcular el avance real
+  - Para cada fix del manifiesto, comprueba en qué carpeta está su YAML en `.ia/results/fixes/**`
+    (`pending/` o `implemented/`). El avance mostrado es `implemented` / total de fixes (sin contar
+    `skipped`). Si difiere de lo que dice el manifiesto, márcalo como "desfasado" (se corrige con el
+    siguiente /apply-implementation).
+  - Rama: indica si existe local y/o remota, y si es la rama actual (`git branch --show-current`).
+  - Siguiente fix: el primer `pending` con dependencias cumplidas. Bloqueos: fixes `failed`, pasos
+    manuales pendientes cuyo `before_fix` es el siguiente fix, o dependencias sin cumplir.
+
+  ### 3. Presentar
+  - Vista de lista (`active` o `all`), una fila por implementación:
+    `| Implementación | Estado | Avance | Rama | Siguiente | Bloqueos |`
+    con el avance como `5/10 (50 %)` y una barra de 10 bloques (█ implementado, ░ pendiente).
+    Marca con "←" la implementación cuya rama es la actual.
+  - Vista de detalle (si `filter` es un nombre): encabezado con estado, rama y fechas; tabla de fixes
+    (`orden | hash | scope | título | estado | commit`), pasos manuales con su estado, y el registro de
+    release si existe.
+  - Termina con la acción sugerida, p. ej. `/apply-implementation <nombre>`.

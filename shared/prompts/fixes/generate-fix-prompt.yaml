@@ -87,6 +87,7 @@ instructions: |
          <Resumen del contexto mínimo para implementar el fix, incluyendo decisiones de arquitectura aprendidas del MVP>
        related_fixes: []
        related_mvp_tasks: []
+       implementation: null   # nombre de la implementación a la que pertenece (lo llena generate-implementation)
        legacy_references: []
      scope:
        affected_paths:

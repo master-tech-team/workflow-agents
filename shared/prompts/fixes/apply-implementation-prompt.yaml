@@ -1,0 +1,145 @@
+name: apply-implementation
+description: "Comienza o continúa una implementación: se cambia (o crea) su rama de trabajo, aplica en orden los fixes pendientes vía apply-fix con un commit por fix, se detiene en pasos manuales y, al completar todo, integra la rama hacia la rama base y la de producción, sube los cambios y despliega previa confirmación."
+inputs:
+  implementation_name:
+    type: string
+    description: "Nombre corto de la implementación (ej: renta-departamentos). Si no se indica y solo hay una en curso, se usa esa."
+    required: false
+  mode:
+    type: string
+    description: "'continue' (default): aplica fixes hasta terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo."
+    required: false
+  output_path:
+    type: string
+    description: "Ruta base de resultados. Por defecto: .ia/results"
+    required: false
+
+instructions: |
+  ### 0. Principios
+  - El manifiesto `<base>/implementations/<nombre>/implementation.yaml` es la fuente de verdad del
+    avance. Actualízalo después de cada evento y hazlo parte del commit correspondiente.
+  - Nunca mezcles cambios ajenos a la implementación: si el árbol de trabajo tiene cambios sin commit
+    al empezar, detente.
+  - Todo lo que publica hacia afuera (push a la rama de producción, despliegues) requiere confirmación
+    explícita del desarrollador en esta misma ejecución.
+  - Respeta las convenciones de commits y de atribución del repositorio (CLAUDE.md / AGENTS.md).
+
+  ### 1. Resolver la implementación
+  - Ruta base: `output_path` o `.ia/results`.
+  - Si se recibió `implementation_name`, carga su manifiesto. Si no existe, lista las implementaciones
+    disponibles y termina.
+  - Si no se recibió: si hay exactamente una con estado `planned`, `in_progress`, `blocked` o
+    `ready_to_release`, úsala; si hay varias, muéstralas (como /show-implementations) y pide elegir.
+  - Si su estado es `released` o `canceled`, infórmalo y termina.
+  - Lee `fixes-config.yaml` (sección `implementations`) para `release` y los defaults de ramas.
+
+  ### 2. Preparar la rama de trabajo
+  - Verifica `git status --porcelain`. Si hay cambios sin commit, muéstralos y detente: el desarrollador
+    decide si los commitea, los guarda (stash) o los descarta. No lo hagas por tu cuenta.
+  - `git fetch origin` (si hay remoto).
+  - Si la rama `git.branch` no existe ni local ni remota (primer arranque):
+    1. `git checkout <base_branch>` y `git pull --ff-only` (si hay remoto).
+    2. `git checkout -b <git.branch>`.
+    3. `git push -u origin <git.branch>` (si hay remoto).
+    4. Registra `git.started_at`, `status: in_progress` y el evento `branch_created`.
+  - Si existe solo en remoto: `git checkout --track origin/<git.branch>`.
+  - Si existe localmente y no es la rama actual: `git checkout <git.branch>` (cambio automático) e
+    infórmalo. Si existe remota, `git pull --ff-only`.
+  - Actualiza la rama con la base: si `origin/<base_branch>` (o `<base_branch>`) tiene commits que la
+    rama de trabajo no tiene, ejecuta `git merge --no-edit <base_branch>`. Si hay conflictos, aborta
+    el merge (`git merge --abort`), reporta los archivos en conflicto y detente.
+
+  ### 3. Reconciliar el manifiesto con el repositorio
+  - Para cada fix del manifiesto, ubica su YAML en `.ia/results/fixes/**`:
+    - Si está en `implemented/` y el manifiesto dice `pending` (se aplicó fuera de este flujo),
+      márcalo `implemented`, toma `implemented_at` de su `implementation_record` y busca el commit con
+      `git log --grep "<fix_id>" --format=%h -1`.
+    - Si el YAML no existe, márcalo `failed` con nota "YAML no encontrado" y detente.
+  - Busca fixes derivados no registrados: YAML en `pending/` o `implemented/` cuyo
+    `context.related_fixes` contenga el hash de un fix del manifiesto y que no estén en él. Agrégalos
+    con `origin: derived`, `parent: <hash>`, `depends_on: [<hash>]`, justo después de su padre
+    (renumera `order`). Registra el evento `derived_fix_added`.
+  - Recalcula `progress` y, si hubo cambios, haz commit del manifiesto:
+    `chore(impl): sincroniza manifiesto de <nombre>`.
+
+  ### 4. Seleccionar el siguiente fix
+  - Si `mode` es `release`, ve al paso 7.
+  - Candidatos: fixes `pending` cuyos `depends_on` estén todos `implemented` (o `skipped`), en orden
+    de `order`.
+  - Si no hay candidatos y quedan fixes `pending` o `failed`: estado `blocked`; explica qué fix bloquea
+    a cuál y detente.
+  - Si no quedan fixes pendientes: ve al paso 7.
+  - Si el candidato tiene un paso manual con `before_fix` igual a su hash y `status: pending`:
+    muestra la descripción del paso y pregunta al desarrollador si ya está hecho.
+    - Sí: márcalo `done` con `done_at` y notas, evento `manual_step_done`, y continúa.
+    - No: estado `blocked`, guarda y haz commit del manifiesto, indica qué falta y detente.
+
+  ### 5. Aplicar el fix
+  - Anuncia: "Aplicando fix <orden>/<total>: <hash> — <título>".
+  - Ejecuta la skill `apply-fix` siguiendo estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml` con
+    `fix_key` = hash. Todas sus reglas aplican (alcance permitido, pruebas, validaciones, bitácora,
+    evaluación de documentación funcional).
+  - Si apply-fix no termina con éxito (validaciones fallidas, necesita salir de su alcance, el
+    desarrollador lo detiene): marca el fix `failed` con la causa en `notes`, evento `fix_failed`,
+    estado `blocked`. No hagas commit del código a medias; deja los cambios en el árbol para que el
+    desarrollador los revise. Haz commit solo del manifiesto si el árbol lo permite sin incluir
+    código (si no, no hagas commit). Detente.
+
+  ### 6. Commit y avance
+  - Si apply-fix generó un fix derivado (p. ej. alineación de documentación), agrégalo al manifiesto
+    como en el paso 3.
+  - Marca el fix `implemented` con `implemented_at`; recalcula `progress`; evento `fix_implemented`.
+  - Revisa `git status --porcelain`: todo lo modificado debe estar en `modified_files` del fix, en su
+    YAML (movido a `implemented/`), en índices o bitácoras de `.ia/`, o en el manifiesto. Si aparece
+    algo ajeno, detente y pregunta antes de commitear.
+  - Commit con todos esos archivos:
+    - Asunto: `<tipo>(<scope>): <título del fix en minúsculas, máx. 72 caracteres>`, con `<tipo>` según
+      la naturaleza del fix (feat, fix, refactor, docs, test, chore).
+    - Cuerpo: resumen de 1 a 3 líneas, y las líneas `Implementation: <nombre>` y `Fix: <fix_id>`.
+  - Registra el hash del commit en `fixes[].commit` del manifiesto. Esa actualización viaja en el
+    siguiente commit (o en el de cierre); no reescribas el commit recién creado.
+  - `git push` de la rama de trabajo (respaldo y para poder retomar desde otra máquina).
+  - Reporta el avance: "<implemented>/<total> fixes · siguiente: <hash> — <título>".
+  - Si `mode` es `one`, termina aquí. Si es `continue`, vuelve al paso 4.
+
+  ### 7. Cierre y release
+  - Requisitos: todos los fixes `implemented` o `skipped` y todos los pasos manuales `done` o
+    `skipped`, salvo los de `before_fix: null` que se revisan ahora. Si falta algo, repórtalo y detente.
+  - Pon `status: ready_to_release`, guarda y haz commit del manifiesto.
+  - Determina el despliegue con `fixes-config.yaml` → `implementations.release`:
+    - `mode: ci`: el despliegue lo hace el pipeline al recibir la rama de producción. Opcional
+      `ci_workflow` (nombre del workflow para seguirlo).
+    - `mode: command`: ejecuta comandos de despliegue. `commands_by_scope` mapea cada scope a su
+      comando; `default_command` cubre los scopes sin entrada. Deduplica los comandos y ejecútalos en
+      el orden de la primera aparición del scope en el manifiesto.
+    - `mode: none` o sin configuración: solo integra y sube; el despliegue queda para el desarrollador.
+    - `manual_scopes`: scopes que no se despliegan por comando (p. ej. apps móviles de tienda); se
+      reportan como pendiente manual.
+    - Guarda en `release.mode` y `release.targets` lo que se va a ejecutar.
+  - Presenta el resumen del release: fixes incluidos, commits, ramas a integrar
+    (`<git.branch>` → `<base_branch>` → `<production_branch>`), despliegues o pipeline, pasos manuales
+    de cierre. Pide confirmación explícita ("Sí, liberar a producción"). Sin confirmación, termina
+    dejando `ready_to_release`.
+  - Con confirmación:
+    1. `git checkout <base_branch>`, `git pull --ff-only`, `git merge --no-ff <git.branch> -m "merge: implementación <nombre>"`.
+       Si hay conflictos: `git merge --abort`, reporta y detente. `git push origin <base_branch>`.
+       Guarda `git.merge_commit_base`.
+    2. `git checkout <production_branch>`, `git pull --ff-only`, `git merge --ff-only <base_branch>`.
+       Si no es fast-forward, NO fuerces: reporta que la rama de producción tiene commits que la base
+       no tiene y detente. `git push origin <production_branch>`. Guarda `git.release_commit`.
+    3. Despliegue según el modo: en `ci`, si existe `gh` y `ci_workflow`, localiza la ejecución del
+       commit (`gh run list --workflow <ci_workflow> --commit <sha>`) y síguela con
+       `gh run watch <id> --exit-status`; en `command`, ejecuta cada comando y detente ante el primer
+       error. Registra cada paso en `release.executed` con resultado.
+    4. Si todo terminó bien: `status: released`, `git.released_at`, evento `released`. Si el
+       despliegue falló: deja `status: ready_to_release`, evento `blocked` con el error, y repórtalo:
+       el código ya está integrado, solo falta desplegar.
+    5. `git checkout <base_branch>`, aplica ahí la actualización final del manifiesto e índice, commit
+       `chore(impl): libera <nombre>` y push.
+    6. Pregunta si se borra la rama de trabajo (local y remota). No la borres sin confirmación.
+
+  ### 8. Índice y respuesta
+  - Actualiza la fila de la implementación en `<base>/implementations/00-implementaciones.md`
+    (estado, avance, fecha de liberación) en cada commit de manifiesto.
+  - Termina siempre con: estado, avance `<implemented>/<total>`, rama actual, siguiente acción
+    (siguiente fix, paso manual pendiente, confirmación de release o "liberada").

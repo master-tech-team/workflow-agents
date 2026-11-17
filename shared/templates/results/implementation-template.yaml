@@ -1,0 +1,65 @@
+# Plantilla del manifiesto de una implementación.
+# Ruta: .ia/results/implementations/<nombre>/implementation.yaml
+# Una implementación agrupa varios fixes que juntos entregan una funcionalidad
+# completa. Es la capa de control para retomar el trabajo en cualquier momento.
+
+implementation_id: "<nombre-corto>"          # kebab-case, 2 a 4 palabras, máx. 30 caracteres (ej. renta-departamentos)
+title: "<Título legible de la funcionalidad>"
+description: |
+  <Qué entrega la implementación completa y para quién>
+status: "planned"                            # planned | in_progress | blocked | ready_to_release | released | canceled
+created_at: "<ISO 8601>"
+created_by: "<usuario git o agente>"
+
+git:
+  base_branch: "dev"                         # rama de integración (de aquí nace la rama de trabajo)
+  production_branch: "main"                  # rama que representa producción
+  branch: "feature/<nombre-corto>"           # rama de trabajo; se crea al primer /apply-implementation
+  started_at: null
+  released_at: null
+  merge_commit_base: null                    # commit del merge hacia base_branch
+  release_commit: null                       # commit de production_branch tras el release
+
+# Lista ordenada de fixes. El orden es el de ejecución.
+# origin: planned (lo generó generate-implementation) | adopted (ya existía y se adoptó)
+#         | derived (lo generó apply-fix durante la implementación, p. ej. alineación de documentación)
+# status: pending | implemented | failed | skipped
+fixes:
+  - order: 1
+    hash: "<hash>"
+    fix_id: "<FX-...>"
+    scope: "<scope>"
+    title: "<título del fix>"
+    depends_on: []                           # hashes que deben estar implemented antes
+    origin: "planned"
+    parent: null                             # hash del fix que lo originó (solo origin: derived)
+    status: "pending"
+    commit: null                             # commit de la rama de trabajo que lo implementó
+    implemented_at: null
+    notes: null
+
+# Pasos que no hace un agente (crear credenciales, configurar un proveedor, publicar en tiendas...).
+# Bloquean el fix indicado en before_fix hasta que el desarrollador confirme que están hechos.
+manual_steps:
+  - id: "<slug>"
+    description: "<Qué hay que hacer y dónde>"
+    before_fix: null                         # hash del fix que no puede empezar sin este paso (null = antes del release)
+    status: "pending"                        # pending | done | skipped
+    done_at: null
+    notes: null
+
+release:
+  mode: null                                 # se toma de fixes-config.yaml (ci | command | none) al hacer el release
+  targets: []                                # destinos de despliegue derivados de los scopes de los fixes
+  executed: []                               # registro de lo que se ejecutó en el release
+  notes: null
+
+progress:
+  implemented: 0
+  total: 0
+
+log:
+  - at: "<ISO 8601>"
+    event: "created"                         # created | adopted_fix | branch_created | fix_implemented | fix_failed
+                                             # | derived_fix_added | manual_step_done | blocked | released | canceled
+    detail: "<detalle>"
