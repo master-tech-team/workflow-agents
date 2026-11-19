@@ -11,7 +11,11 @@ inputs:
     required: false
   max_fixes:
     type: integer
-    description: "Máximo de fixes a aplicar en esta sesión. Sobrescribe implementations.max_fixes_per_session de fixes-config.yaml (default 2)."
+    description: "Tope duro de fixes en esta sesión. Sobrescribe implementations.max_fixes_per_session de fixes-config.yaml (default 2)."
+    required: false
+  budget_points:
+    type: integer
+    description: "Presupuesto de carga de la sesión (suma de workload.points). Sobrescribe implementations.session_budget_points de fixes-config.yaml. Sin valor ni configuración, solo aplica max_fixes."
     required: false
   output_path:
     type: string
@@ -29,14 +33,30 @@ instructions: |
   - Respeta las convenciones de commits y de atribución del repositorio (CLAUDE.md / AGENTS.md).
   - Cuida el contexto: una implementación puede tener muchos fixes y el costo de cada turno crece con
     todo lo acumulado en la conversación. Por eso:
-    - Cada sesión aplica como máximo `max_fixes` fixes (input) o
-      `implementations.max_fixes_per_session` (fixes-config.yaml), default 2. `mode: one` equivale a 1.
-      El manifiesto permite retomar en una sesión nueva sin perder nada.
+    - Cada sesión tiene un límite de carga (ver "Límite por sesión" abajo). El manifiesto permite
+      retomar en una sesión nueva sin perder nada.
     - Si el agente soporta subagentes, cada fix se aplica en un subagente (paso 5) y en esta
       conversación solo queda su resumen.
     - Nunca vuelques logs completos al contexto: usa salidas filtradas (`gh run view <id> --log-failed`
       con grep o tail, resúmenes de pruebas, `git diff --stat`). Lee archivos por secciones, no completos,
       cuando solo necesitas una parte.
+
+  ### Límite por sesión
+  La carga real de un fix la paga sobre todo su subagente. La conversación principal crece poco por fix,
+  solo con el resumen, las verificaciones y el commit. Por eso la sesión se limita con dos topes, y se
+  detiene en cuanto se alcanza cualquiera de ellos:
+  - **Tope duro de fixes**: `max_fixes` (input) o `implementations.max_fixes_per_session`, default 2.
+    Protege el contexto de la conversación principal. `mode: one` equivale a 1.
+  - **Presupuesto de carga** (opcional): `budget_points` (input) o
+    `implementations.session_budget_points`. Antes de lanzar cada fix, si `puntos_en_sesion > 0` y
+    `puntos_en_sesion + puntos(fix) > presupuesto`, la sesión termina. El primer fix de la sesión
+    siempre se aplica, aunque sus puntos superen el presupuesto.
+  - `puntos(fix)`: `fixes[].workload.points` del manifiesto; si falta, `workload.points` del YAML del
+    fix; si falta, la talla según `implementations.workload_points` (default S=1, M=2, L=3, XL=5); y si
+    no hay estimación, 2 (M).
+  - Cada ronda `necesita_decision` suma 1 punto a `puntos_en_sesion`, porque consume un subagente
+    adicional y contexto.
+  - El orden de `order` nunca se altera para "llenar" el presupuesto.
 
   ### 1. Resolver la implementación
   - Ruta base: `output_path` o `.ia/results`.
@@ -47,8 +67,9 @@ instructions: |
   - Si su estado es `released` o `canceled`, infórmalo y termina. Excepción: con `mode: notify` y estado
     `released`, ve directo al paso 7.1 (sin tocar ramas ni fixes).
   - Lee `fixes-config.yaml` (sección `implementations`) para `release`, los defaults de ramas,
-    `max_fixes_per_session` (default 2) y `subagent_model` (opcional).
-  - Inicia el contador de la sesión: `aplicados_en_sesion = 0`.
+    `max_fixes_per_session` (default 2), `session_budget_points` y `workload_points` (opcionales) y
+    `subagent_model` (opcional).
+  - Inicia los contadores de la sesión: `aplicados_en_sesion = 0`, `puntos_en_sesion = 0`.
 
   ### 2. Preparar la rama de trabajo
   - Verifica `git status --porcelain`. Si hay cambios sin commit, muéstralos y detente: el desarrollador
@@ -76,6 +97,10 @@ instructions: |
     `context.related_fixes` contenga el hash de un fix del manifiesto y que no estén en él. Agrégalos
     con `origin: derived`, `parent: <hash>`, `depends_on: [<hash>]`, justo después de su padre
     (renumera `order`). Registra el evento `derived_fix_added`.
+  - Carga estimada: todo fix `pending` sin `workload` en el manifiesto lo toma del YAML del fix. Si
+    el YAML tampoco lo tiene, estímalo con la escala de `.ia/shared/fixes/generate-fix-prompt.yaml`
+    (paso 4.1) y registra `estimated_by: apply-implementation`. Lee solo `scope`, `implementation` y
+    `validation` del YAML, no el archivo completo.
   - Recalcula `progress` y, si hubo cambios, haz commit del manifiesto:
     `chore(impl): sincroniza manifiesto de <nombre>`.
 
@@ -86,6 +111,8 @@ instructions: |
   - Si no hay candidatos y quedan fixes `pending` o `failed`: estado `blocked`; explica qué fix bloquea
     a cuál y detente.
   - Si no quedan fixes pendientes: ve al paso 7.
+  - Antes de aplicar el candidato, comprueba el "Límite por sesión". Si no cabe, termina como indica el
+    paso 6 (mensaje de límite alcanzado).
   - Si el candidato tiene un paso manual con `before_fix` igual a su hash y `status: pending`:
     muestra la descripción del paso y pregunta al desarrollador si ya está hecho.
     - Sí: márcalo `done` con `done_at` y notas, evento `manual_step_done`, y continúa.
@@ -109,7 +136,11 @@ instructions: |
     Al recibir el resumen, no confíes solo en él: verifica que el YAML del fix esté en `implemented/` con
     `status: implemented` y revisa `git status --porcelain`.
     - Si devuelve `necesita_decision`: pregunta al desarrollador y lanza un subagente nuevo con el mismo
-      encargo más la decisión tomada.
+      encargo más la decisión tomada. Suma 1 punto a `puntos_en_sesion`.
+    - Consumo real: si la plataforma informa el uso del subagente (tokens, herramientas, duración), suma
+      el de todos los subagentes lanzados para el fix y guárdalo en `fixes[].workload.actual`:
+      `{subagent_tokens, tool_uses, duration_min, decision_rounds}`. Si no lo informa, deja `null`.
+      Sirve para recalibrar la escala.
   - **Sin subagentes**: ejecuta la skill `apply-fix` en esta misma conversación siguiendo
     estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml` con `fix_key` = hash.
   - En ambos casos aplican todas las reglas de apply-fix (alcance permitido, pruebas, validaciones,
@@ -134,11 +165,16 @@ instructions: |
   - Registra el hash del commit en `fixes[].commit` del manifiesto. Esa actualización viaja en el
     siguiente commit (o en el de cierre); no reescribas el commit recién creado.
   - `git push` de la rama de trabajo (respaldo y para poder retomar desde otra máquina).
-  - Reporta el avance: "<implemented>/<total> fixes · siguiente: <hash> — <título>".
-  - Incrementa `aplicados_en_sesion`. Si llegó al límite de la sesión (`mode: one` → 1) y aún quedan
-    fixes: termina con el mensaje "Avance <implemented>/<total>. Límite de <n> fixes por sesión
-    alcanzado: abre un chat nuevo (o usa /clear) y ejecuta `/apply-implementation <nombre>` para
-    continuar." Si no, vuelve al paso 4.
+  - Incrementa `aplicados_en_sesion` y suma `puntos(fix)` a `puntos_en_sesion`.
+  - Reporta el avance: "<implemented>/<total> fixes · sesión: <aplicados_en_sesion> fixes,
+    <puntos_en_sesion>/<presupuesto> pts · siguiente: <hash> — <título> (<talla>, <puntos> pts)".
+  - Si se alcanzó el tope duro, o el siguiente candidato ya no cabe en el presupuesto, y aún quedan
+    fixes: termina con el mensaje "Avance <implemented>/<total>. Límite de la sesión alcanzado
+    (<motivo: n fixes | presupuesto de p pts>). Carga restante: <puntos pendientes> pts ≈ <sesiones>
+    sesiones. Abre un chat nuevo (o usa /clear) y ejecuta `/apply-implementation <nombre>` para
+    continuar." Si un fix consumió más del doble de lo típico para su talla (según `workload.actual`
+    de otros fixes de la misma talla), menciónalo para recalibrar. Si no se alcanzó el límite, vuelve
+    al paso 4.
   - El release (paso 7) no cuenta para el límite, pero si en esta sesión ya se aplicaron fixes, sugiere
     hacer el release en una sesión nueva salvo que el desarrollador prefiera seguir.
 

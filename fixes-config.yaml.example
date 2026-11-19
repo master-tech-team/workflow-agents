@@ -27,7 +27,13 @@ implementations:
   base_branch: "dev"            # de aquí nace la rama de trabajo y aquí se integra primero
   production_branch: "main"     # rama de producción; se actualiza por fast-forward desde base_branch
   branch_prefix: "feature/"     # rama de trabajo: feature/<nombre>
-  max_fixes_per_session: 2      # fixes por sesión de /apply-implementation; después, chat nuevo o /clear
+  max_fixes_per_session: 4      # tope duro de fixes por sesión de /apply-implementation (protege el contexto principal)
+  session_budget_points: 6      # presupuesto de carga por sesión (suma de workload.points); sin él, solo aplica el tope duro
+  workload_points:              # puntos por talla de fix (generate-fix → workload)
+    S: 1
+    M: 2
+    L: 3
+    XL: 5
   subagent_model: null          # modelo para el subagente de cada fix (null = el de la sesión)
   release:
     # ci      → el despliegue lo hace el pipeline al recibir production_branch

@@ -23,15 +23,20 @@ instructions: |
     `skipped`). Si difiere de lo que dice el manifiesto, márcalo como "desfasado" (se corrige con el
     siguiente /apply-implementation).
   - Rama: indica si existe local y/o remota, y si es la rama actual (`git branch --show-current`).
+  - Carga restante: suma de `workload.points` de los fixes `pending` o `failed` (2 si un fix no tiene
+    estimación) y sesiones estimadas, simulando el reparto en orden con
+    `implementations.session_budget_points` y `max_fixes_per_session` de `fixes-config.yaml`.
   - Siguiente fix: el primer `pending` con dependencias cumplidas. Bloqueos: fixes `failed`, pasos
     manuales pendientes cuyo `before_fix` es el siguiente fix, o dependencias sin cumplir.
 
   ### 3. Presentar
   - Vista de lista (`active` o `all`), una fila por implementación:
-    `| Implementación | Estado | Avance | Rama | Siguiente | Bloqueos |`
+    `| Implementación | Estado | Avance | Carga restante | Rama | Siguiente | Bloqueos |`
+    con la carga restante como `14 pts ≈ 3 sesiones`.
     con el avance como `5/10 (50 %)` y una barra de 10 bloques (█ implementado, ░ pendiente).
     Marca con "←" la implementación cuya rama es la actual.
   - Vista de detalle (si `filter` es un nombre): encabezado con estado, rama y fechas; tabla de fixes
-    (`orden | hash | scope | título | estado | commit`), pasos manuales con su estado, y el registro de
-    release si existe.
+    (`orden | hash | scope | título | carga | estado | commit`, con la carga como `M·2` y, si existe
+    `workload.actual`, los tokens reales, p. ej. `M·2 (102k)`), la carga restante con las sesiones
+    estimadas, los pasos manuales con su estado y el registro de release si existe.
   - Termina con la acción sugerida, p. ej. `/apply-implementation <nombre>`.

@@ -127,6 +127,13 @@ instructions: |
      rollback:
        plan:
          - "Revertir cambios con git checkout."
+     workload:
+       size: "M"                 # S | M | L | XL (ver paso 4.1)
+       points: 2                 # puntos de la talla (+1 si open_decision); tope 5
+       open_decision: false      # true si el brief deja una decisión abierta al desarrollador
+       drivers:
+         - "<Qué determina la carga: piezas nuevas, archivos, pruebas, entorno de validación>"
+       estimated_by: "generate-fix"
      implementation_record:
        implemented_at: null
        implemented_by: null
@@ -138,6 +145,26 @@ instructions: |
        notes: null
      ```
 
+  4.1. **Estimación de carga (`workload`)**:
+     Estima cuánto trabajo costará aplicar el fix (lectura de código, cambios, pruebas y validaciones).
+     /apply-implementation usa estos puntos para decidir cuántos fixes caben en una sesión.
+     - Tallas (base):
+       - `S` = 1 punto: cambio localizado en 1-2 archivos (configuración, script, documentación o ajuste
+         puntual de lógica). Validación rápida, sin pruebas nuevas o con una prueba corta.
+       - `M` = 2 puntos: una pieza principal nueva o reescrita con su prueba, por ejemplo una migración con
+         su prueba, una función o endpoint con sus tests o una pantalla acotada. Hasta ~5 archivos en un
+         solo componente; se valida con la suite del scope.
+       - `L` = 3 puntos: varias piezas o componentes, por ejemplo 6 o más archivos, 4 o más
+         funciones/tablas/endpoints que rediseñar, un helper compartido nuevo o ajustes en pruebas
+         existentes de otros módulos. También cuenta como L un fix cuya validación es pesada (stack
+         local completo, e2e) y que ya está cerca de M por tamaño.
+       - `XL` = 5 puntos: más que L. Indícalo en la respuesta y sugiere dividir el fix.
+     - `open_decision: true` si el brief deja una decisión al desarrollador; suma 1 punto, porque
+       suele costar una ronda extra de análisis. `points` nunca pasa de 5.
+     - Si `fixes-config.yaml` define `implementations.workload_points`, usa esos valores por talla.
+     - `drivers`: de 1 a 3 razones concretas (p. ej. "migración que recrea 8 políticas", "9 Edge
+       Functions con tests Deno", "decisión abierta sobre visibilidad").
+
   5. **Actualización del Índice maestro**:
      - Si `.ia/results/fixes/00-indice.md` no existe, créalo con un encabezado descriptivo y dos secciones: "Scopes" y "Fixes Registrados".
      - Agrega el nuevo fix a la tabla de fixes de `.ia/results/fixes/00-indice.md` con el estado `pending`:
@@ -148,3 +175,4 @@ instructions: |
   6. **Respuesta final**:
      - Informa al desarrollador de la creación exitosa del borrador del fix.
      - Proporciona la ruta exacta al archivo YAML creado.
+     - Indica la carga estimada (`<talla>` · `<puntos>` pts) y, si es XL, sugiere cómo dividirlo.

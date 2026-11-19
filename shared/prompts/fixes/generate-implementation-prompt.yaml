@@ -58,6 +58,9 @@ instructions: |
     al final.
   - Para cada fix define `depends_on` con los hashes de los fixes de los que depende realmente
     (no basta con el orden: dos frontends que solo dependen de la BD pueden ir en paralelo).
+  - Estima la carga de cada fix (`workload`) con las tallas S/M/L/XL de
+    `.ia/shared/fixes/generate-fix-prompt.yaml` (paso 4.1). Un fix XL debe dividirse en fixes más
+    pequeños antes de presentar el plan, salvo que no admita división; en ese caso irá solo en su sesión.
   - Identifica los pasos manuales que un agente no puede o no debe hacer (crear cuentas o
     credenciales en proveedores, cargar secretos, configurar precios, publicar en tiendas, aprobar
     cambios legales) y asígnales `before_fix` (el primer fix que los necesita) o `null` si solo son
@@ -75,8 +78,11 @@ instructions: |
 
   ### 5. Confirmación del plan
   - Antes de generar fixes nuevos, presenta al desarrollador: nombre, rama que se creará
-    (`<branch_prefix><nombre>`), tabla ordenada (orden, scope, título, depende de, origen) y pasos
-    manuales.
+    (`<branch_prefix><nombre>`), tabla ordenada (orden, scope, título, talla/puntos, depende de, origen)
+    y pasos manuales.
+  - Incluye la carga total (suma de puntos) y las sesiones estimadas de /apply-implementation:
+    simula el reparto en orden con `implementations.session_budget_points` y
+    `implementations.max_fixes_per_session` (ver apply-implementation, sección "Límite por sesión").
   - Pide confirmación explícita. Si pide cambios, ajusta el plan y vuelve a presentarlo.
 
   ### 6. Generación de los fixes nuevos
@@ -92,7 +98,9 @@ instructions: |
     `.ia/shared/fixes/templates/implementation-template.yaml`:
     - `status: planned` (o `in_progress` si hay fixes adoptados ya implementados).
     - `git.base_branch`, `git.production_branch` y `git.branch` desde la configuración.
-    - `fixes` en orden de ejecución con todos sus campos; `manual_steps`; `progress` calculado
+    - `fixes` en orden de ejecución con todos sus campos, incluido `workload` (`size`, `points`,
+      `open_decision`, tomados del YAML del fix; `actual: null`). Si un fix adoptado no trae `workload`,
+      estímalo con la misma escala; `manual_steps`; `progress` calculado
       (`implemented` = fixes en estado implemented; `total` = todos los fixes, sin contar skipped).
     - Una entrada en `log` con `event: created` y otra `adopted_fix` por cada fix adoptado.
   - Agrega la fila al índice `<base>/implementations/00-implementaciones.md`:
@@ -111,7 +119,7 @@ instructions: |
 
   ### 9. Respuesta final
   - Informa el nombre, la ruta del manifiesto, la rama que se creará, el plan ordenado con su avance y
-    los pasos manuales.
+    carga (talla/puntos), la carga total con las sesiones estimadas y los pasos manuales.
   - Indica el siguiente paso: `/apply-implementation <nombre>`.
 
   ### Reglas

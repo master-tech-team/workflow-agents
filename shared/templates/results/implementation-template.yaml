@@ -34,6 +34,11 @@ fixes:
     origin: "planned"
     parent: null                             # hash del fix que lo originó (solo origin: derived)
     status: "pending"
+    workload:                                # carga estimada (generate-fix, paso 4.1); decide cuántos fixes caben por sesión
+      size: "M"                              # S=1 | M=2 | L=3 | XL=5 puntos
+      points: 2                              # puntos de la talla, +1 si open_decision (tope 5)
+      open_decision: false
+      actual: null                           # consumo real al aplicarlo: {subagent_tokens, tool_uses, duration_min, decision_rounds}
     commit: null                             # commit de la rama de trabajo que lo implementó
     implemented_at: null
     notes: null
