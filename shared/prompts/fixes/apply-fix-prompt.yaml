@@ -48,6 +48,58 @@ instructions: |
      - Si alguna prueba falla, corrige el código o la prueba según sea necesario antes de continuar.
      - Registra si todas las validaciones pasaron con éxito.
 
+  5.1. **Análisis de vulnerabilidades del cambio (obligatorio)**:
+     Antes de dar el fix por terminado, revisa como atacante todo lo que implementaste para no abrir
+     huecos nuevos. Es obligatorio aunque el fix no sea de seguridad.
+     - **Insumo**: el diff completo del fix (`git diff`, más el contenido de los archivos nuevos sin
+       seguimiento). Revisa también el código que el cambio llama o expone por primera vez, aunque no
+       lo hayas modificado.
+     - **Actores**: evalúa cada superficie nueva o modificada desde estos actores: anónimo (sin sesión,
+       con la clave pública/anon), usuario autenticado sin membresía (cualquiera puede registrarse),
+       usuario de otro tenant/comunidad, rol inferior del mismo tenant (p. ej. residente o guardia
+       frente a admin) y admin de un tenant que intenta afectar a otro o escalar a admin de sistema.
+     - **Checklist** (aplica las secciones que correspondan al cambio):
+       - *Base de datos (tablas, RLS, migraciones)*: toda tabla nueva con RLS habilitado; INSERT/UPDATE
+         con `WITH CHECK` que impida mover filas a otro tenant o cambiar columnas de privilegio (rol,
+         estado, tenant, dueño, montos, saldos, estado de pago); nada de `USING (true)` sobre datos
+         sensibles; sin GRANT a anon salvo necesidad justificada; columnas nuevas de tablas con grants
+         por columna incluidas donde corresponda.
+       - *Funciones `SECURITY DEFINER` / RPCs*: `search_path` fijo; autorización explícita dentro de la
+         función contra el JWT (`auth.uid()`), nunca confiar en `p_user_id`/`p_community_id` del cliente;
+         `REVOKE EXECUTE` de PUBLIC/anon y `GRANT` explícito solo a quien la usa; sin SQL dinámico con
+         valores concatenados (usar `format('%I', …)`/`USING`).
+       - *Endpoints / Edge Functions / backend*: autenticación (verify_jwt o validación propia) y
+         autorización sobre el recurso pedido (sin IDOR: si usa service role, verificar antes que el
+         llamante tenga permiso sobre ese tenant/registro); webhooks con firma verificada; secretos
+         comparados en tiempo constante; rate limit en endpoints públicos o que envían correos/SMS;
+         sin open redirect ni SSRF con URLs del request; datos del usuario escapados en HTML de correos;
+         errores sin detalles internos; respuestas que no permitan enumerar usuarios.
+       - *Frontend / apps*: sin `innerHTML`/`bypassSecurityTrust*` con datos del usuario; ningún secreto
+         ni service role en el cliente; los guards de UI no son la autorización: confirma que el backend
+         (RLS/endpoint) también rechaza la acción; tokens fuera de URLs persistentes y de logs.
+       - *Autorización por identidad*: nunca autorizar por dominio de correo, por `user_metadata`
+         (lo controla el usuario) ni por campos editables por el propio usuario.
+       - *Secretos, dependencias y CI*: no commitear secretos ni imprimirlos en logs; dependencias
+         nuevas sin vulnerabilidades altas/críticas conocidas; workflows sin inyección de
+         `${{ github.event.* }}` en `run:`.
+       - *Despliegue*: si se creó una función/endpoint nuevo, confirma que queda en la lista de despliegue
+         y con la configuración de JWT correcta (una función que no se despliega con el código nuevo deja
+         activa la versión vulnerable).
+     - **Verificación**: por cada superficie sensible nueva (política, RPC, endpoint) agrega al menos una
+       prueba negativa que demuestre que el ataque falla (p. ej. usuario de otra comunidad recibe 0 filas
+       o 42501/403) y ejecútala junto con las demás pruebas.
+     - **Qué hacer con los hallazgos**:
+       - Dentro de `scope.affected_paths`: corrígelo en este mismo fix, con su prueba negativa.
+       - Fuera del alcance permitido: NO lo modifiques. Crea un fix derivado con `/generate-fix` (título
+         `"Seguridad: <hallazgo> (detectado en <FX-ID>)"`, `context.related_fixes` con el fix actual) y
+         menciónalo en el informe.
+       - Severidad Crítica o Alta sin poder corregirse dentro del alcance: detente y pide decisión al
+         desarrollador antes de marcar el fix como `implemented` (bajo apply-implementation, devuelve
+         `resultado: necesita_decision`).
+       - Hallazgos preexistentes no introducidos por este fix: regístralos igual (fix derivado si son
+         Media o superior), sin bloquear el fix salvo que sean Críticos.
+     - Registra el resultado en `implementation_record.security_review` (ver paso 6).
+
   6. **Actualización de Archivos y Metadatos**:
      Si las validaciones pasaron con éxito:
      - Edita el archivo YAML del fix:
@@ -61,6 +113,20 @@ instructions: |
          - `validations_run`: Lista de comandos de validación y pruebas ejecutados.
          - `result`: `"success"`
          - `notes`: Comentario detallado de lo realizado, incluyendo explícitamente qué pruebas unitarias se crearon/actualizaron y sus resultados.
+         - `security_review`: resultado del paso 5.1 con esta forma:
+           ```yaml
+           security_review:
+             reviewed_at: "<ISO>"
+             surfaces: ["<tabla/política/RPC/endpoint/pantalla revisada>"]
+             findings:                 # [] si no hubo hallazgos
+               - severity: "Crítica | Alta | Media | Baja"
+                 description: "<qué y cómo se explotaría>"
+                 introduced_by_fix: true | false
+                 status: "corregido | fix_derivado | aceptado_por_desarrollador"
+                 ref: "<archivo:línea o hash del fix derivado>"
+             negative_tests: ["<prueba que demuestra que el ataque falla>"]
+             summary: "<una línea: sin hallazgos / N corregidos / N derivados>"
+           ```
      - Mueve el archivo YAML:
        - De: `.ia/results/fixes/<proyecto>/pending/<nombre_archivo>.yaml`
        - A: `.ia/results/fixes/<proyecto>/implemented/<nombre_archivo>.yaml`
@@ -91,4 +157,5 @@ instructions: |
   8. **Respuesta final**:
      - Presenta un informe de finalización detallado al desarrollador.
      - Indica los archivos modificados, los comandos ejecutados exitosamente, y la nueva ubicación del archivo de fix.
+     - Incluye una sección **Seguridad** con el resumen del paso 5.1: superficies revisadas, hallazgos con su severidad y estado, pruebas negativas agregadas y fixes derivados de seguridad creados.
      - Si se generó un nuevo fix de alineación de documentación funcional, menciónalo explícitamente en el informe.

@@ -143,6 +143,7 @@ instructions: |
        validations_run: []
        result: null
        notes: null
+       security_review: null   # lo llena apply-fix (paso 5.1: análisis de vulnerabilidades)
      ```
 
   4.1. **Estimación de carga (`workload`)**:

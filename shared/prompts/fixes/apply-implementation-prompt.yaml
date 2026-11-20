@@ -57,18 +57,28 @@ instructions: |
   - Cada ronda `necesita_decision` suma 1 punto a `puntos_en_sesion`, porque consume un subagente
     adicional y contexto.
   - El orden de `order` nunca se altera para "llenar" el presupuesto.
+  - Excepción, fix de documentación derivado: el fix de alineación de documentación funcional que
+    genera un fix en esta sesión (paso 5.1) se aplica justo después de su padre, en el mismo
+    subagente, y no cuenta para el tope de fixes ni para el presupuesto. Así no queda huérfano en la
+    siguiente sesión, donde costaría un subagente nuevo con su arranque completo. Su consumo real se
+    registra igual en `workload.actual`.
 
   ### 1. Resolver la implementación
   - Ruta base: `output_path` o `.ia/results`.
   - Si se recibió `implementation_name`, carga su manifiesto. Si no existe, lista las implementaciones
     disponibles y termina.
+  - Lectura económica del manifiesto: no lo leas completo (crece con cada fix y su `log`). Obtén un
+    resumen filtrado (p. ej. `grep -nE` de `order|hash|status|commit|points|before_fix` y el bloque
+    `progress`) y lee por rango de líneas solo los fixes `pending`, los pasos manuales pendientes y lo
+    que vayas a editar. Al editarlo, usa reemplazos puntuales (script o Edit), nunca reescribas el
+    archivo entero desde el contexto.
   - Si no se recibió: si hay exactamente una con estado `planned`, `in_progress`, `blocked` o
     `ready_to_release`, úsala; si hay varias, muéstralas (como /show-implementations) y pide elegir.
   - Si su estado es `released` o `canceled`, infórmalo y termina. Excepción: con `mode: notify` y estado
     `released`, ve directo al paso 7.1 (sin tocar ramas ni fixes).
   - Lee `fixes-config.yaml` (sección `implementations`) para `release`, los defaults de ramas,
-    `max_fixes_per_session` (default 2), `session_budget_points` y `workload_points` (opcionales) y
-    `subagent_model` (opcional).
+    `max_fixes_per_session` (default 2), `session_budget_points` y `workload_points` (opcionales),
+    `subagent_model` y `subagent_model_by_size` (opcionales) y `manifest_log_max_events` (opcional).
   - Inicia los contadores de la sesión: `aplicados_en_sesion = 0`, `puntos_en_sesion = 0`.
 
   ### 2. Preparar la rama de trabajo
@@ -121,40 +131,73 @@ instructions: |
   ### 5. Aplicar el fix
   - Anuncia: "Aplicando fix <orden>/<total>: <hash> — <título>".
   - **Con subagentes disponibles (Claude Code u otro agente que los soporte)**: lanza UN subagente nuevo
-    por fix (no reutilices uno anterior), con `subagent_model` si está configurado. Su encargo,
-    autocontenido:
+    por fix (no reutilices uno anterior, salvo el caso del paso 5.1). Modelo: `subagent_model_by_size`
+    según la talla del fix; si la talla no tiene entrada, `subagent_model`; si tampoco, el de la sesión.
+    Su encargo, autocontenido:
     - "Aplica el fix <hash> siguiendo estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml`, en el
-      repositorio <ruta>, rama actual <git.branch>."
+      repositorio <ruta>, rama actual <git.branch>. El YAML del fix está en <ruta del YAML>." (pasa la
+      ruta ya resuelta en el paso 3 para que no la busque).
+    - Si el fix depende de fixes ya implementados, nómbralos con hash y una línea de qué dejaron
+      (migración, función, helper) para que no tenga que redescubrirlos.
     - "No hagas commits, push ni cambios de rama. No modifiques el manifiesto de la implementación."
     - "Si necesitas una decisión del desarrollador (salir del alcance, un paso manual, ambigüedad del
       brief), detente sin dejar cambios a medias que no puedas describir y devuelve
       `resultado: necesita_decision` con la pregunta concreta y las opciones."
     - "Usa salidas de logs filtradas; no leas archivos completos si no hace falta."
     - "Devuelve como máximo 20 líneas: `resultado` (exito | fallo | necesita_decision), archivos
-      modificados (lista), validaciones ejecutadas con su resultado, fixes derivados creados (hash y
-      título), y notas o la pregunta."
+      modificados (lista), validaciones ejecutadas con su resultado, resumen del análisis de
+      vulnerabilidades (paso 5.1: hallazgos con severidad y estado, pruebas negativas), fixes derivados
+      creados (hash y título), y notas o la pregunta."
     Al recibir el resumen, no confíes solo en él: verifica que el YAML del fix esté en `implemented/` con
     `status: implemented` y revisa `git status --porcelain`.
+    Verifica también que `implementation_record.security_review` esté lleno; si falta, o si hay un
+    hallazgo Crítico/Alto con estado distinto de `corregido` sin decisión del desarrollador, no hagas
+    commit: pide al subagente que complete el paso 5.1 o pregunta al desarrollador.
     - Si devuelve `necesita_decision`: pregunta al desarrollador y lanza un subagente nuevo con el mismo
       encargo más la decisión tomada. Suma 1 punto a `puntos_en_sesion`.
     - Consumo real: si la plataforma informa el uso del subagente (tokens, herramientas, duración), suma
       el de todos los subagentes lanzados para el fix y guárdalo en `fixes[].workload.actual`:
       `{subagent_tokens, tool_uses, duration_min, decision_rounds}`. Si no lo informa, deja `null`.
       Sirve para recalibrar la escala.
+  - Conserva el identificador del subagente hasta terminar el paso 5.1 de ese fix.
   - **Sin subagentes**: ejecuta la skill `apply-fix` en esta misma conversación siguiendo
     estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml` con `fix_key` = hash.
   - En ambos casos aplican todas las reglas de apply-fix (alcance permitido, pruebas, validaciones,
-    bitácora, evaluación de documentación funcional).
+    análisis de vulnerabilidades, bitácora, evaluación de documentación funcional).
   - Si apply-fix no termina con éxito (validaciones fallidas, necesita salir de su alcance, el
     desarrollador lo detiene): marca el fix `failed` con la causa en `notes`, evento `fix_failed`,
     estado `blocked`. No hagas commit del código a medias; deja los cambios en el árbol para que el
     desarrollador los revise. Haz commit solo del manifiesto si el árbol lo permite sin incluir
     código (si no, no hagas commit). Detente.
 
+  ### 5.1 Fix de documentación derivado en el mismo subagente
+  - Aplica cuando apply-fix (paso 7 de `apply-fix-prompt.yaml`) generó un fix de alineación de
+    documentación funcional para el fix recién aplicado (título "Alinear documentación funcional: …",
+    `context.related_fixes` con el fix padre).
+  - Primero cierra el padre completo (paso 6: manifiesto, commit y push). Luego, sin pasar por el
+    paso 4 ni comprobar el límite de la sesión, aplica el fix derivado continuando el MISMO subagente
+    (en Claude Code: SendMessage a su identificador), que ya tiene en contexto el brief, el código
+    tocado y la documentación revisada. Mensaje: "Aplica ahora el fix derivado <hash> (YAML en <ruta>)
+    siguiendo `apply-fix-prompt.yaml`, con las mismas reglas: sin commits, push ni cambios de rama,
+    sin tocar el manifiesto; reutiliza lo que ya leíste; no generes otro fix de documentación para
+    este. Devuelve el mismo resumen de máximo 20 líneas."
+  - Verifícalo igual que en el paso 5 y ciérralo con el paso 6 (su propio commit, tipo `docs`). No
+    incrementa `aplicados_en_sesion` ni `puntos_en_sesion`. Registra `workload.applied_in:
+    parent_agent` y su consumo incremental en `workload.actual`.
+  - Si no se puede continuar el subagente (la plataforma no lo permite, ya terminó la sesión o el
+    fix derivado quedó para una sesión posterior), aplícalo en un subagente nuevo como en el paso 5,
+    con el modelo de la talla S, y con el límite de la sesión normal.
+  - Si el fix derivado no es de documentación (otra cosa que surgió del padre), sigue el flujo
+    normal del paso 4.
+
   ### 6. Commit y avance
   - Si apply-fix generó un fix derivado (p. ej. alineación de documentación), agrégalo al manifiesto
     como en el paso 3.
   - Marca el fix `implemented` con `implemented_at`; recalcula `progress`; evento `fix_implemented`.
+  - Rotación del log: si `log` del manifiesto supera `implementations.manifest_log_max_events`
+    (default 20), mueve los eventos más antiguos (deja los últimos N) al final de
+    `<base>/implementations/<nombre>/log-archive.yaml` (créalo si no existe, misma estructura de
+    lista) en este mismo commit. Nunca lo leas salvo que haga falta auditar el historial.
   - Revisa `git status --porcelain`: todo lo modificado debe estar en `modified_files` del fix, en su
     YAML (movido a `implemented/`), en índices o bitácoras de `.ia/`, o en el manifiesto. Si aparece
     algo ajeno, detente y pregunta antes de commitear.
@@ -165,7 +208,9 @@ instructions: |
   - Registra el hash del commit en `fixes[].commit` del manifiesto. Esa actualización viaja en el
     siguiente commit (o en el de cierre); no reescribas el commit recién creado.
   - `git push` de la rama de trabajo (respaldo y para poder retomar desde otra máquina).
-  - Incrementa `aplicados_en_sesion` y suma `puntos(fix)` a `puntos_en_sesion`.
+  - Incrementa `aplicados_en_sesion` y suma `puntos(fix)` a `puntos_en_sesion` (salvo un fix de
+    documentación derivado aplicado en el subagente del padre, paso 5.1).
+  - Si el fix generó un fix de documentación derivado, ve al paso 5.1 antes de reportar el avance.
   - Reporta el avance: "<implemented>/<total> fixes · sesión: <aplicados_en_sesion> fixes,
     <puntos_en_sesion>/<presupuesto> pts · siguiente: <hash> — <título> (<talla>, <puntos> pts)".
   - Si se alcanzó el tope duro, o el siguiente candidato ya no cabe en el presupuesto, y aún quedan

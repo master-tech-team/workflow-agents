@@ -418,6 +418,14 @@ async def run_gemini_engine(fix_data, can_modify, cannot_modify, allow_commands)
     5. Obligatorio: Ejecuta las pruebas unitarias inmediatamente después de crearlas/actualizarlas y verifica que todo esté correcto y pase sin problemas (que todo esté cool).
     6. Asegúrate de incluir los archivos de prueba creados o modificados en la lista de archivos modificados.
 
+    --- ANÁLISIS DE VULNERABILIDADES DEL CAMBIO (OBLIGATORIO) ---
+    Antes de terminar, revisa como atacante el diff completo del fix (`git diff` y archivos nuevos):
+    1. Evalúa cada superficie nueva o modificada desde: anónimo, autenticado sin membresía, usuario de otro tenant, rol inferior del mismo tenant y admin que intenta afectar otro tenant o escalar privilegios.
+    2. Verifica: RLS habilitado y `WITH CHECK` sin cambio de tenant ni de columnas de privilegio; funciones SECURITY DEFINER con `search_path` fijo, autorización contra `auth.uid()` y sin EXECUTE para PUBLIC/anon; endpoints con autenticación, autorización sobre el recurso (sin IDOR), webhooks firmados, rate limit, sin open redirect/SSRF ni HTML sin escapar; frontend sin `innerHTML`/secretos y con el backend rechazando lo que la UI oculta; nunca autorizar por dominio de correo ni por `user_metadata`; sin secretos en código o logs; funciones nuevas incluidas en la lista de despliegue.
+    3. Agrega al menos una prueba negativa por superficie sensible nueva (el ataque debe fallar) y ejecútala.
+    4. Hallazgos dentro de `can_modify`: corrígelos aquí. Fuera de alcance: no los toques; repórtalos como fix derivado "Seguridad: <hallazgo> (detectado en {fix_data.get('fix_id', 'el fix')})". Si hay uno Crítico/Alto que no puedas corregir, detente y pide decisión al desarrollador.
+    5. Incluye en el informe final una sección "Seguridad" (superficies, hallazgos con severidad y estado, pruebas negativas) y regístrala en `implementation_record.security_review`.
+
     --- REGLAS DE DESPLIEGUE ---
     Si durante la implementación se crea algún nuevo elemento que se tenga que desplegar (por ejemplo, una nueva Edge Function o un nuevo proyecto/frontend), debe agregarse al archivo `.ia/results/scripts/build-all.js` (ubicado dentro de la carpeta `.ia` de los archivos generados). Antes de crear o actualizar dicho archivo, **debes leer las reglas de formato y la plantilla base** en `.ia/results/scripts/build-all.md` (o en la plantilla de herramientas `.ia/shared/fixes/templates/build-all.md` si no existiera en el repositorio de destino). Este archivo y su documentación complementaria son excepciones a la regla de seguridad y está permitido modificarlos/crearlos.
 
