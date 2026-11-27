@@ -90,7 +90,8 @@ const templates = [
   'ejecuciones-mvp.md',
   'implementation-template.yaml',
   '00-implementaciones.md',
-  'casos-uso-implementacion.md'
+  'casos-uso-implementacion.md',
+  'context-pack.md'
 ];
 
 templates.forEach(template => {

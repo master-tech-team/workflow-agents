@@ -112,10 +112,19 @@ instructions: |
   - Agrega la fila al índice `<base>/implementations/00-implementaciones.md`:
     `| <nombre> | <status> | <implemented>/<total> | <rama> | <fecha> | - |`
 
+  ### 7.1 Paquete de contexto
+  - Crea `<base>/implementations/<nombre>/context-pack.md` desde la plantilla
+    `.ia/shared/fixes/templates/context-pack.md` con lo que ya analizaste para el plan: objetivo,
+    decisiones, contratos y rutas clave por scope, convenciones, comandos de validación y la sección
+    "Hecho" (vacía o con los fixes adoptados ya implementados). Máximo ~150 líneas; cita rutas y
+    secciones en lugar de copiar documentos. /apply-implementation lo entrega a cada subagente para que
+    no redescubra el contexto (ver su paso 1.1).
+
   ### 8. Commit de la planeación
   - Para que /apply-implementation pueda arrancar con el árbol limpio, haz commit en la rama actual de
     SOLO los archivos que este comando creó o modificó: los YAML de fixes generados o adoptados, los
-    índices y bitácoras de `.ia/results/`, la carpeta de la implementación y `fixes-config.yaml` (si se
+    índices y bitácoras de `.ia/results/`, la carpeta de la implementación (manifiesto y
+    `context-pack.md`) y `fixes-config.yaml` (si se
     agregó un scope). Usa `git add` con rutas explícitas, nunca `git add -A`.
   - Si antes de empezar ya había otros cambios sin commit en el árbol, no los incluyas y avisa al
     desarrollador que /apply-implementation se detendrá hasta que los resuelva.

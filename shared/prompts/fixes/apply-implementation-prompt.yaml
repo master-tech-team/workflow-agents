@@ -51,6 +51,10 @@ instructions: |
       retomar en una sesión nueva sin perder nada.
     - Si el agente soporta subagentes, cada fix se aplica en un subagente (paso 5) y en esta
       conversación solo queda su resumen.
+    - El arranque de un subagente nuevo (reglas del proyecto, prompts, descubrimiento del código) es la
+      mayor parte de su costo: un fix S cuesta casi lo mismo que un L. Por eso los fixes consecutivos
+      pequeños del mismo scope se aplican en lote en el mismo subagente (paso 5.2), y cada subagente
+      recibe el paquete de contexto de la implementación (paso 1.1) en vez de redescubrirlo.
     - Nunca vuelques logs completos al contexto: usa salidas filtradas (`gh run view <id> --log-failed`
       con grep o tail, resúmenes de pruebas, `git diff --stat`). Lee archivos por secciones, no completos,
       cuando solo necesitas una parte.
@@ -92,8 +96,23 @@ instructions: |
     `released`, ve directo al paso 7.1 (sin tocar ramas ni fixes).
   - Lee `fixes-config.yaml` (sección `implementations`) para `release`, los defaults de ramas,
     `max_fixes_per_session` (default 2), `session_budget_points` y `workload_points` (opcionales),
-    `subagent_model` y `subagent_model_by_size` (opcionales) y `manifest_log_max_events` (opcional).
+    `subagent_model` y `subagent_model_by_size` (opcionales), `manifest_log_max_events` (opcional),
+    `subagent_batch_points` (default 4) y `subagent_batch_max_fixes` (default 3).
   - Inicia los contadores de la sesión: `aplicados_en_sesion = 0`, `puntos_en_sesion = 0`.
+
+  ### 1.1 Paquete de contexto de la implementación
+  - Ruta: `<base>/implementations/<nombre>/context-pack.md` (plantilla
+    `.ia/shared/fixes/templates/context-pack.md`). Es un resumen corto (máximo ~150 líneas) que evita
+    que cada subagente redescubra lo mismo: objetivo, decisiones vigentes, contratos y rutas clave por
+    scope, convenciones, comandos de validación por scope y lo que dejaron los fixes ya implementados.
+  - Si no existe, créalo ahora a partir del manifiesto (`description`, `decisions`, fixes y sus
+    `affected_paths` leídos por grep) y de las reglas del proyecto que apliquen, sin copiar documentos
+    completos: cita la ruta y la sección en lugar del texto. Haz commit:
+    `chore(impl): paquete de contexto de <nombre>`.
+  - Tras cada fix implementado, agrega a la sección "Hecho" una línea `<hash>: <qué dejó>` (migración,
+    función, helper, pantalla) en el mismo commit del fix. Mantenlo por debajo de ~150 líneas resumiendo
+    lo más antiguo.
+  - No lo leas completo en esta conversación salvo para crearlo; los subagentes sí lo leen.
 
   ### 2. Preparar la rama de trabajo
   - Verifica `git status --porcelain`. Si hay cambios sin commit, muéstralos y detente: el desarrollador
@@ -151,6 +170,8 @@ instructions: |
     - "Aplica el fix <hash> siguiendo estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml`, en el
       repositorio <ruta>, rama actual <git.branch>. El YAML del fix está en <ruta del YAML>." (pasa la
       ruta ya resuelta en el paso 3 para que no la busque).
+    - "Lee primero el paquete de contexto <ruta de context-pack.md>. No vuelvas a leer los documentos
+      que resume salvo la sección concreta que el brief del fix exija."
     - Si el fix depende de fixes ya implementados, nómbralos con hash y una línea de qué dejaron
       (migración, función, helper) para que no tenga que redescubrirlos.
     - "No hagas commits, push ni cambios de rama. No modifiques el manifiesto de la implementación."
@@ -180,7 +201,7 @@ instructions: |
       el de todos los subagentes lanzados para el fix y guárdalo en `fixes[].workload.actual`:
       `{subagent_tokens, tool_uses, duration_min, decision_rounds}`. Si no lo informa, deja `null`.
       Sirve para recalibrar la escala.
-  - Conserva el identificador del subagente hasta terminar el paso 5.1 de ese fix.
+  - Conserva el identificador del subagente hasta terminar los pasos 5.1 y 5.2.
   - **Sin subagentes**: ejecuta la skill `apply-fix` en esta misma conversación siguiendo
     estrictamente `.ia/shared/fixes/apply-fix-prompt.yaml` con `fix_key` = hash.
   - En ambos casos aplican todas las reglas de apply-fix (alcance permitido, pruebas, validaciones,
@@ -211,6 +232,27 @@ instructions: |
   - Si el fix derivado no es de documentación (otra cosa que surgió del padre), sigue el flujo
     normal del paso 4.
 
+  ### 5.2 Lote de fixes en el mismo subagente
+  - Tras cerrar un fix (paso 6) aplicado con éxito por un subagente, el siguiente candidato del paso 4
+    se aplica continuando ese MISMO subagente (en Claude Code: SendMessage a su identificador) si se
+    cumplen todas estas condiciones:
+    - mismo `scope` que el fix anterior del lote;
+    - talla S o M y sin `open_decision`;
+    - la suma de puntos del lote, incluido el candidato, no supera `subagent_batch_points` (default 4)
+      y el lote no supera `subagent_batch_max_fixes` fixes (default 3);
+    - el subagente anterior terminó con `resultado: exito` y sin rondas `necesita_decision`;
+    - el candidato cabe en el "Límite por sesión" (el lote no cambia cómo se cuentan los fixes ni los
+      puntos de la sesión).
+  - Mensaje: "Aplica ahora el fix <hash> (YAML en <ruta>) siguiendo `apply-fix-prompt.yaml`, con las
+    mismas reglas: sin commits, push ni cambios de rama, sin tocar el manifiesto; reutiliza lo que ya
+    leíste (reglas, paquete de contexto, código) y lee solo lo nuevo que pida este brief. Devuelve el
+    mismo resumen de máximo 20 líneas."
+  - Cada fix del lote se verifica y se cierra por separado (paso 6: su propio commit). Registra
+    `workload.applied_in: batch:<hash del primer fix del lote>` y su consumo incremental en
+    `workload.actual`.
+  - Si no se cumple alguna condición, o el subagente devuelve `fallo` o `necesita_decision`, el lote
+    termina: el siguiente fix va en un subagente nuevo (paso 5).
+
   ### 6. Commit y avance
   - Si apply-fix generó un fix derivado (p. ej. alineación de documentación), agrégalo al manifiesto
     como en el paso 3.
@@ -232,6 +274,7 @@ instructions: |
   - Incrementa `aplicados_en_sesion` y suma `puntos(fix)` a `puntos_en_sesion` (salvo un fix de
     documentación derivado aplicado en el subagente del padre, paso 5.1).
   - Si el fix generó un fix de documentación derivado, ve al paso 5.1 antes de reportar el avance.
+  - Agrega la línea del fix a la sección "Hecho" de `context-pack.md` (paso 1.1) en este mismo commit.
   - Reporta el avance: "<implemented>/<total> fixes · sesión: <aplicados_en_sesion> fixes,
     <puntos_en_sesion>/<presupuesto> pts · siguiente: <hash> — <título> (<talla>, <puntos> pts)".
   - Si se alcanzó el tope duro, o el siguiente candidato ya no cabe en el presupuesto, y aún quedan
@@ -240,7 +283,7 @@ instructions: |
     sesiones. Abre un chat nuevo (o usa /clear) y ejecuta `/apply-implementation <nombre>` para
     continuar." Si un fix consumió más del doble de lo típico para su talla (según `workload.actual`
     de otros fixes de la misma talla), menciónalo para recalibrar. Si no se alcanzó el límite, vuelve
-    al paso 4.
+    al paso 4 (y si el candidato cumple las condiciones del paso 5.2, aplícalo en el mismo subagente).
   - El release (paso 7) no cuenta para el límite, pero si en esta sesión ya se aplicaron fixes, sugiere
     hacer el release en una sesión nueva salvo que el desarrollador prefiera seguir.
 
