@@ -13,6 +13,19 @@ inputs:
 instructions: |
   Sigue estos pasos detallados para aplicar y validar el fix técnico:
 
+  **Criterio permanente — seguridad primero (aplica siempre, en todo proyecto):**
+  - Ante cualquier decisión abierta, ambigüedad del brief, `[PENDIENTE]` o hallazgo de seguridad, se elige
+    siempre la opción más segura: no se deja ninguna superficie abierta a ataques (autorización en
+    servidor por usuario/rol/tenant, mínimo privilegio, fail-closed, sin exponer datos de más).
+  - La funcionalidad documentada se conserva: se asegura sin romper los flujos vigentes. Si cerrar un
+    hueco rompe un flujo, se corrige el flujo en el mismo fix o en un fix derivado; nunca se deja el
+    hueco abierto ni se "resuelve" quitando funcionalidad documentada.
+  - Los hallazgos de seguridad de cualquier severidad se corrigen o se derivan a un fix; no se aceptan
+    como riesgo salvo decisión explícita del desarrollador.
+  - No se consulta al desarrollador solo para elegir entre una opción segura y una más permisiva: se
+    elige la segura y se informa. Sí se consulta cuando la opción segura rompería funcionalidad
+    documentada sin alternativa, o cuando se trata de un paso manual o de una acción hacia afuera.
+
   1. **Inicialización**:
      - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/fixes`).
      - Busca de forma recursiva en `output_path` cualquier archivo `.yaml` que contenga el valor de `fix_key` en su nombre o en su campo `hash` / `fix_id`.
@@ -96,8 +109,11 @@ instructions: |
        - Severidad Crítica o Alta sin poder corregirse dentro del alcance: detente y pide decisión al
          desarrollador antes de marcar el fix como `implemented` (bajo apply-implementation, devuelve
          `resultado: necesita_decision`).
-       - Hallazgos preexistentes no introducidos por este fix: regístralos igual (fix derivado si son
-         Media o superior), sin bloquear el fix salvo que sean Críticos.
+       - Hallazgos preexistentes no introducidos por este fix: regístralos igual y crea un fix derivado
+         para cualquier severidad (criterio seguridad primero), sin bloquear el fix salvo que sean
+         Críticos.
+       - El estado `aceptado_por_desarrollador` solo se usa con una decisión explícita del desarrollador
+         registrada en el informe; nunca lo asignes por iniciativa propia.
      - Registra el resultado en `implementation_record.security_review` (ver paso 6).
 
   6. **Actualización de Archivos y Metadatos**:

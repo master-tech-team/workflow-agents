@@ -24,6 +24,20 @@ inputs:
 
 instructions: |
   ### 0. Principios
+  - **Criterio permanente — seguridad primero (aplica siempre, en todo proyecto):**
+    - Ante cualquier decisión abierta, ambigüedad del brief, `[PENDIENTE]` o hallazgo de seguridad, se elige
+      siempre la opción más segura: no se deja ninguna superficie abierta a ataques (autorización en
+      servidor por usuario/rol/tenant, mínimo privilegio, fail-closed, sin exponer datos de más).
+    - La funcionalidad documentada se conserva: se asegura sin romper los flujos vigentes. Si cerrar un
+      hueco rompe un flujo, se corrige el flujo en el mismo fix o en un fix derivado; nunca se deja el
+      hueco abierto ni se "resuelve" quitando funcionalidad documentada.
+    - Los hallazgos de seguridad de cualquier severidad se corrigen o se derivan a un fix; no se aceptan
+      como riesgo salvo decisión explícita del desarrollador.
+    - No se consulta al desarrollador solo para elegir entre una opción segura y una más permisiva: se
+      elige la segura y se informa. Sí se consulta cuando la opción segura rompería funcionalidad
+      documentada sin alternativa, o cuando se trata de un paso manual o de una acción hacia afuera.
+    - Inclúyelo en el encargo de cada subagente y registra en `decisions` del manifiesto cada
+      decisión tomada con este criterio.
   - El manifiesto `<base>/implementations/<nombre>/implementation.yaml` es la fuente de verdad del
     avance. Actualízalo después de cada evento y hazlo parte del commit correspondiente.
   - Nunca mezcles cambios ajenos a la implementación: si el árbol de trabajo tiene cambios sin commit
@@ -143,6 +157,10 @@ instructions: |
     - "Si necesitas una decisión del desarrollador (salir del alcance, un paso manual, ambigüedad del
       brief), detente sin dejar cambios a medias que no puedas describir y devuelve
       `resultado: necesita_decision` con la pregunta concreta y las opciones."
+    - "Criterio seguridad primero: ante cualquier decisión abierta, ambigüedad o hallazgo, elige la
+      opción más segura (fail-closed, mínimo privilegio) conservando la funcionalidad documentada; no
+      devuelvas necesita_decision solo para elegir entre opción segura y permisiva. Corrige o deriva
+      a un fix los hallazgos de seguridad de cualquier severidad."
     - "Usa salidas de logs filtradas; no leas archivos completos si no hace falta."
     - "Devuelve como máximo 20 líneas: `resultado` (exito | fallo | necesita_decision), archivos
       modificados (lista), validaciones ejecutadas con su resultado, resumen del análisis de
@@ -153,8 +171,11 @@ instructions: |
     Verifica también que `implementation_record.security_review` esté lleno; si falta, o si hay un
     hallazgo Crítico/Alto con estado distinto de `corregido` sin decisión del desarrollador, no hagas
     commit: pide al subagente que complete el paso 5.1 o pregunta al desarrollador.
-    - Si devuelve `necesita_decision`: pregunta al desarrollador y lanza un subagente nuevo con el mismo
-      encargo más la decisión tomada. Suma 1 punto a `puntos_en_sesion`.
+    - Si devuelve `necesita_decision`: si una de las opciones es la más segura y conserva la
+      funcionalidad documentada (p. ej. ampliar el alcance a archivos del mismo proyecto para cerrar un
+      hueco o para que el control de seguridad funcione), decídela tú por el criterio seguridad primero,
+      regístrala en `decisions` e infórmala. Si no, pregunta al desarrollador. En ambos casos lanza un
+      subagente nuevo con el mismo encargo más la decisión tomada. Suma 1 punto a `puntos_en_sesion`.
     - Consumo real: si la plataforma informa el uso del subagente (tokens, herramientas, duración), suma
       el de todos los subagentes lanzados para el fix y guárdalo en `fixes[].workload.actual`:
       `{subagent_tokens, tool_uses, duration_min, decision_rounds}`. Si no lo informa, deja `null`.

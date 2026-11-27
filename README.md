@@ -304,6 +304,15 @@ Este flujo de trabajo impone restricciones explícitas sobre las acciones de edi
 
 Esto limita drásticamente el "radio de explosión" o posibilidad de regresiones accidentales en archivos no relacionados durante la codificación automática por IA.
 
+### Criterio permanente: seguridad primero
+
+Todos los prompts (`generate-fix`, `apply-fix`, `generate-implementation`, `apply-implementation`, `apply-planning-task`) aplican un criterio fijo, no configurable:
+
+- Ante cualquier decisión abierta, `[PENDIENTE]`, ambigüedad o hallazgo de seguridad se elige la opción más segura (autorización en servidor, mínimo privilegio, fail-closed, sin exponer datos de más).
+- La funcionalidad documentada se conserva: si cerrar un hueco rompe un flujo, se corrige el flujo en el mismo fix o en uno derivado; nunca se deja el hueco abierto.
+- Los hallazgos de cualquier severidad se corrigen o se derivan a un fix; `aceptado_por_desarrollador` exige decisión explícita del desarrollador.
+- No se consulta al desarrollador solo para elegir entre opción segura y permisiva; `apply-implementation` decide la opción segura, la registra en `decisions` del manifiesto y la informa. Sí consulta cuando la opción segura rompería funcionalidad sin alternativa, ante pasos manuales y antes de publicar hacia afuera.
+
 ---
 
 ## Licencia y Propiedad

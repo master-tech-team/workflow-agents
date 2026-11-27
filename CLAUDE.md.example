@@ -2,6 +2,10 @@
 
 Este proyecto utiliza el flujo de trabajo unificado de **Skills-Fixes** para gestionar, diseñar y aplicar correcciones técnicas.
 
+## Criterio permanente: seguridad primero
+
+Toda decisión abierta, `[PENDIENTE]`, ambigüedad o hallazgo de seguridad se resuelve con la opción más segura (autorización en servidor, mínimo privilegio, fail-closed, sin exponer datos de más), conservando la funcionalidad documentada: si cerrar un hueco rompe un flujo, se corrige el flujo, nunca se deja el hueco abierto. Los hallazgos de cualquier severidad se corrigen o se derivan a un fix y solo se aceptan como riesgo con decisión explícita del desarrollador. No se consulta al desarrollador solo para elegir entre opción segura y permisiva. Los prompts de `.ia/shared/fixes/` aplican este criterio en todos los comandos.
+
 ## Registro de Comandos en Claude Code
 
 Para habilitar los comandos rápidos `/planning`, `/apply-planning-task`, `/generate-fix`, `/apply-fix`, `/import-context`, `/test-cases`, `/import-prototype`, `/generate-implementation`, `/apply-implementation` y `/show-implementations` en Claude Code, copia los archivos de definición de comandos desde la carpeta raíz del proyecto:

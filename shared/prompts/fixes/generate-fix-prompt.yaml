@@ -39,6 +39,22 @@ inputs:
 instructions: |
   Sigue estos pasos detallados para generar el borrador del fix técnico:
 
+  **Criterio permanente — seguridad primero (aplica siempre, en todo proyecto):**
+  - Ante cualquier decisión abierta, ambigüedad del brief, `[PENDIENTE]` o hallazgo de seguridad, se elige
+    siempre la opción más segura: no se deja ninguna superficie abierta a ataques (autorización en
+    servidor por usuario/rol/tenant, mínimo privilegio, fail-closed, sin exponer datos de más).
+  - La funcionalidad documentada se conserva: se asegura sin romper los flujos vigentes. Si cerrar un
+    hueco rompe un flujo, se corrige el flujo en el mismo fix o en un fix derivado; nunca se deja el
+    hueco abierto ni se "resuelve" quitando funcionalidad documentada.
+  - Los hallazgos de seguridad de cualquier severidad se corrigen o se derivan a un fix; no se aceptan
+    como riesgo salvo decisión explícita del desarrollador.
+  - No se consulta al desarrollador solo para elegir entre una opción segura y una más permisiva: se
+    elige la segura y se informa. Sí se consulta cuando la opción segura rompería funcionalidad
+    documentada sin alternativa, o cuando se trata de un paso manual o de una acción hacia afuera.
+
+  Al redactar el brief: si deja una decisión abierta (`open_decision: true`), incluye las opciones y
+  marca como recomendada la más segura que conserve la funcionalidad documentada.
+
   1. **Inicialización y Carga de Contexto**:
      - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/fixes`).
      - Si la carpeta de resultados no existe, créala.

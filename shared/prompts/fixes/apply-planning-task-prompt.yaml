@@ -13,6 +13,12 @@ inputs:
 instructions: |
   Sigue estos pasos detallados para ejecutar y validar la tarea de planificación del MVP:
 
+  **Criterio permanente — seguridad primero:** ante cualquier decisión abierta, ambigüedad, `[PENDIENTE]`
+  o hallazgo de seguridad, elige siempre la opción más segura (autorización en servidor, mínimo
+  privilegio, fail-closed, sin exponer datos de más) conservando la funcionalidad documentada. Los
+  hallazgos de cualquier severidad se corrigen o se derivan a un fix; solo se aceptan como riesgo con
+  decisión explícita del desarrollador. No preguntes solo para elegir entre opción segura y permisiva.
+
   ---
 
   ### 1. Detección Automática de la Siguiente Tarea

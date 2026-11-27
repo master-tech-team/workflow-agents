@@ -2,6 +2,10 @@
 
 Estas reglas configuran el agente de Antigravity para ejecutar el flujo de trabajo de **Skills-Fixes** en este proyecto.
 
+## Criterio permanente: seguridad primero
+
+Toda decisión abierta, `[PENDIENTE]`, ambigüedad o hallazgo de seguridad se resuelve con la opción más segura (autorización en servidor, mínimo privilegio, fail-closed, sin exponer datos de más), conservando la funcionalidad documentada: si cerrar un hueco rompe un flujo, se corrige el flujo, nunca se deja el hueco abierto. Los hallazgos de cualquier severidad se corrigen o se derivan a un fix y solo se aceptan como riesgo con decisión explícita del desarrollador. No se consulta al desarrollador solo para elegir entre opción segura y permisiva. Los prompts de `.ia/shared/fixes/` aplican este criterio en todos los comandos.
+
 ## Principio de Operación
 
 Este sistema es 100% agnóstico del agente de IA. No utiliza ejecutables binarios ni scripts externos obligatorios de Python. Se basa en **prompts estructurados en YAML** que se copian en el proyecto destino bajo `.ia/shared/fixes/`.

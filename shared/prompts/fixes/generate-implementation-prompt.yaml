@@ -29,6 +29,12 @@ instructions: |
   completa. Este comando NO escribe código de la aplicación ni crea la rama de trabajo (eso ocurre al
   primer /apply-implementation). Solo planifica, genera o adopta fixes y escribe el manifiesto.
 
+  **Criterio permanente — seguridad primero:** ante cualquier decisión abierta, ambigüedad, `[PENDIENTE]`
+  o hallazgo de seguridad, planifica y recomienda siempre la opción más segura (autorización en servidor, mínimo
+  privilegio, fail-closed, sin exponer datos de más) conservando la funcionalidad documentada. Los
+  hallazgos de cualquier severidad se corrigen o se derivan a un fix; solo se aceptan como riesgo con
+  decisión explícita del desarrollador. No preguntes solo para elegir entre opción segura y permisiva.
+
   ### 1. Inicialización
   - Ruta base: `output_path` o `.ia/results`. Carpeta de implementaciones: `<base>/implementations/`.
   - Lee `fixes-config.yaml` de la raíz del repositorio si existe. La sección opcional `implementations`
