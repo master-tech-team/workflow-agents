@@ -2,6 +2,12 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.5.1] — 2026-12-01
+### Telegram: lanzamiento de sesiones con ruta absoluta del CLI del agente
+- El daemon resuelve el ejecutable de `agent_command` (p. ej. `claude`) a ruta absoluta con un PATH ampliado (`~/.local/bin`, `~/.claude/local`, Homebrew, `/usr/local/bin`, npm/bun/volta y el binario de la extensión de VS Code). Corrige `[Errno 2] No such file or directory: 'claude'` al relanzar sesiones o liberar desde Telegram.
+- Las sesiones lanzadas (daemon, `watch` y release remoto) heredan el PATH ampliado (`git`, `gh`, `node`).
+- `telegram-bridge configure` guarda `agent_command` con la ruta absoluta cuando la encuentra; si el ejecutable no existe, el log lo explica.
+
 ## [1.5.0] — 2026-12-01
 ### Comunicación remota vía Telegram y registro de instalaciones con avisos de actualización
 - **Configuración guiada (`/config-telegram` y `telegram-bridge configure`)**: solicita los datos necesarios, guarda credenciales en `.env.telegram` (`0600` + `.gitignore`), detecta `chat_id`, actualiza `fixes-config.yaml` y envía mensaje de prueba.

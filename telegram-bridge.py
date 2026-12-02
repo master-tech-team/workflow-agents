@@ -120,6 +120,24 @@ def agent_argv(cmd_str):
     return argv
 
 
+
+def absolutize_agent_command(cmd):
+    """Reescribe el primer token de agent_command con la ruta absoluta del ejecutable
+    (si se encuentra), para que el daemon lo lance aunque su PATH sea mínimo."""
+    if not cmd:
+        return cmd
+    stripped = cmd.lstrip()
+    try:
+        first = shlex.split(stripped)[0]
+    except (ValueError, IndexError):
+        return cmd
+    if os.sep in first:
+        return cmd
+    resolved = resolve_executable(first)
+    if not resolved or not stripped.startswith(first):
+        return cmd
+    return shlex.quote(resolved) + stripped[len(first):]
+
 def now_iso():
     return datetime.now().isoformat(timespec="seconds")
 
@@ -1544,11 +1562,21 @@ def cmd_daemon_run(args):
             name=f"{impl_name} release" if mode == "release" else impl_name,
             mode=mode,
         )
-        print(f"[{now_iso()}] [DAEMON] Lanzando sesión ({entry.get('project_name')} · {impl_name}, {mode}): {cmd_str}", flush=True)
+        argv = agent_argv(cmd_str)
+        if not argv or not resolve_executable(argv[0]):
+            print(
+                f"[{now_iso()}] [ERROR] No se encontró el ejecutable '{argv[0] if argv else ''}' para "
+                f"{entry.get('project_name')} · {impl_name}. Pon la ruta absoluta en agent_command "
+                f"(fixes-config.yaml) o agrega su carpeta a PATH.",
+                flush=True,
+            )
+            return False
+        print(f"[{now_iso()}] [DAEMON] Lanzando sesión ({entry.get('project_name')} · {impl_name}, {mode}): {shlex.join(argv)}", flush=True)
         try:
             subprocess.Popen(
-                shlex.split(cmd_str),
+                argv,
                 cwd=project_dir,
+                env=agent_env(),
                 stdin=subprocess.DEVNULL,
                 start_new_session=True,
             )
@@ -2169,7 +2197,7 @@ def cmd_configure(args):
         "notify_on": notify_on,
         "allow_remote_release": _str_to_bool(args.allow_remote_release),
         "max_remote_sessions": int(args.max_sessions),
-        "agent_command": args.agent_command if args.agent_command else None,
+        "agent_command": absolutize_agent_command(args.agent_command) if args.agent_command else None,
     }
     update_fixes_config_remote(args.config, remote_values)
 

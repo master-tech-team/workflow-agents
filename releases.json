@@ -1,9 +1,22 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.5.0",
+  "latest": "1.5.1",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.5.1",
+      "date": "2026-12-01",
+      "title": "Telegram: lanzamiento de sesiones con ruta absoluta del CLI del agente",
+      "breaking": false,
+      "highlights": [
+        "El daemon de Telegram resuelve el ejecutable de `agent_command` (p. ej. `claude`) a ruta absoluta buscando en PATH ampliado (`~/.local/bin`, `~/.claude/local`, Homebrew, `/usr/local/bin`, npm/bun/volta y el binario de la extensión de VS Code). Antes fallaba con `[Errno 2] No such file or directory: 'claude'` porque el proceso en segundo plano hereda un PATH mínimo.",
+        "Las sesiones lanzadas (daemon, `watch` y release remoto) reciben el PATH ampliado, para que `git`, `gh` y `node` también se encuentren.",
+        "`telegram-bridge configure` / `/config-telegram` guarda `agent_command` con la ruta absoluta del ejecutable cuando la encuentra.",
+        "Si el ejecutable no existe, el log del daemon lo indica con un mensaje claro en lugar del error genérico."
+      ],
+      "migration_notes": "Actualiza los scripts (`check-updates`). Si ya configuraste Telegram con `agent_command: claude -p ...`, funciona sin cambios tras actualizar; reinicia el daemon (`/stop` y vuelve a lanzar una implementación) para que cargue el script nuevo."
+    },
     {
       "version": "1.5.0",
       "date": "2026-12-01",
