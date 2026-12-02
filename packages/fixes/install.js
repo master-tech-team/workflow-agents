@@ -511,7 +511,7 @@ async function main() {
     },
     'apply-implementation': {
       name: 'apply-implementation',
-      description: 'Comienza o continúa una implementación: crea o se cambia a su rama feature/<nombre>, aplica sus fixes en orden vía apply-fix con un commit por fix, se detiene en pasos manuales y al completar integra hacia la rama base y la de producción, sube y despliega previa confirmación',
+      description: 'Comienza o continúa una implementación: crea o se cambia a su rama feature/<nombre>, aplica sus fixes en orden vía apply-fix con un commit por fix, se detiene en pasos manuales y al completar integra hacia la rama base y la de producción, sube y despliega previa confirmación. Modos: continue, one, release, notify y redeploy (corrige y relanza un despliegue fallido tras integrar)',
       promptFile: 'apply-implementation-prompt.yaml'
     },
     'show-implementations': {
@@ -617,7 +617,7 @@ Este índice describe las skills y comandos disponibles para el agente de IA en 
 
 ### 4. Implementaciones (funcionalidades de varios fixes)
 - **[generate-implementation](skills/generate-implementation/SKILL.md)** (\`/generate-implementation\`): Planifica una funcionalidad completa con un nombre corto (ej. \`renta-departamentos\`), genera o adopta sus fixes en orden de dependencias y crea su manifiesto de control.
-- **[apply-implementation](skills/apply-implementation/SKILL.md)** (\`/apply-implementation\`): Comienza o continúa la implementación en su rama \`feature/<nombre>\` (la crea o se cambia a ella), aplica los fixes con un commit por fix y, al terminar, integra, sube y despliega a producción previa confirmación. Soporta alertas y decisiones vía Telegram (\`implementations.remote\`).
+- **[apply-implementation](skills/apply-implementation/SKILL.md)** (\`/apply-implementation\`): Comienza o continúa la implementación en su rama \`feature/<nombre>\` (la crea o se cambia a ella), aplica los fixes con un commit por fix y, al terminar, integra, sube y despliega a producción previa confirmación. Soporta alertas y decisiones vía Telegram (\`implementations.remote\`). Con \`redeploy\` corrige y relanza un despliegue fallido tras integrar (botón \`[🛠 Corregir y relanzar]\` en Telegram, tope \`max_redeploy_attempts\`).
 - **[show-implementations](skills/show-implementations/SKILL.md)** (\`/show-implementations\`): Muestra las implementaciones en curso y su avance (ej. 5/10).
 
 ### 5. Configuración remota y actualizaciones del paquete

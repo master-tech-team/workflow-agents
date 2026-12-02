@@ -71,10 +71,11 @@ implementations:
     notify_on:                  # eventos que disparan notificación
       - "budget"                # presupuesto de carga o tope duro de fixes alcanzado
       - "decision"              # necesita_decision o paso manual before_fix
-      - "blocked"               # fix fallido, conflicto de merge o archivos ajenos en git
+      - "blocked"               # fix fallido, conflicto de merge, archivos ajenos en git o despliegue fallido (con botón [🛠 Corregir y relanzar])
       - "ready_to_release"      # todos los fixes completados y listos para liberar
     allow_remote_release: false # fail-closed: producción solo desde tu compu (si true, exige escribir "LIBERAR <nombre>")
     max_remote_sessions: 3      # tope de sesiones consecutivas aprobables desde Telegram
+    max_redeploy_attempts: 2    # tope de intentos de corregir y relanzar un despliegue fallido desde Telegram (requiere allow_remote_release: true)
     agent_command: null         # plantilla CLI para relanzar sesiones desde Telegram, ej. 'claude -p "/apply-implementation {name}"'
                                 # el ejecutable se resuelve a ruta absoluta (PATH ampliado: ~/.local/bin, Homebrew, /usr/local/bin…); puedes poner la ruta absoluta directamente
 

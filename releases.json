@@ -1,9 +1,22 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.5.1",
+  "latest": "1.6.0",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.6.0",
+      "date": "2026-12-01",
+      "title": "Corregir y relanzar un despliegue fallido desde Telegram",
+      "breaking": false,
+      "highlights": [
+        "Nuevo modo `/apply-implementation <nombre> redeploy`: para implementaciones ya integradas cuyo despliegue falló, diagnostica con salidas filtradas, corrige en `hotfix/<nombre>-deploy`, valida y pide confirmación (causa, archivos y `git diff --stat`) antes de integrar a la rama base y a producción; si queda bien, completa el cierre (`released`, correo y commit).",
+        "Criterio seguridad primero: la corrección nunca desactiva `npm audit`, ni baja `--audit-level`, ni salta pruebas; si la única salida es aceptar un riesgo, devuelve la pregunta al desarrollador.",
+        "El aviso de despliegue fallido en Telegram (`notify --action redeploy`) incluye `[🛠 Corregir y relanzar]` y `[⏸ Lo reviso en la compu]`; el daemon solo lanza la corrección con `allow_remote_release: true`, evita lanzamientos duplicados y respeta `max_redeploy_attempts` (default 2).",
+        "`watch` y `/status` reconocen el despliegue fallido; `configure` acepta `--max-redeploy-attempts`."
+      ],
+      "migration_notes": "Actualiza los scripts y prompts (`check-updates`). Opcional: agrega `implementations.remote.max_redeploy_attempts` (default 2) a `fixes-config.yaml`. Para usar el botón desde Telegram se requiere `allow_remote_release: true` y `agent_command`. Reinicia el daemon (`/stop` y vuelve a lanzar una implementación) para que cargue el script nuevo."
+    },
     {
       "version": "1.5.1",
       "date": "2026-12-01",

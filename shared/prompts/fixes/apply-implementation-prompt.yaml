@@ -7,7 +7,7 @@ inputs:
     required: false
   mode:
     type: string
-    description: "'continue' (default): aplica fixes hasta el límite de la sesión, terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo. 'notify': solo (re)genera y envía el correo de casos de uso de una implementación ya liberada."
+    description: "'continue' (default): aplica fixes hasta el límite de la sesión, terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo. 'notify': solo (re)genera y envía el correo de casos de uso de una implementación ya liberada. 'redeploy': solo para una implementación con release ya integrado y despliegue fallido (`ready_to_release` con `release.executed` fallido): diagnostica la falla, la corrige en una rama hotfix, pide confirmación y relanza el despliegue (paso 7.2)."
     required: false
   max_fixes:
     type: integer
@@ -115,8 +115,17 @@ instructions: |
     `<script> notify --level budget --implementation <nombre> --title "Presupuesto agotado: <nombre>" --body "<avance, puntos consumidos/presupuesto, carga restante y siguiente fix>"`
     (con el daemon activo y `agent_command` configurado, adjunta botones `[▶ Iniciar siguiente sesión]` y
     `[⏸ Pausar aquí]` y sigue escuchando en segundo plano) y registra el evento `budget_notified`.
-  - **Bloqueos / fallos** (`fix_failed`, conflicto de merge, fallo de despliegue cuando `blocked` está en
-    `notify_on`): invoca `<script> notify --level error --implementation <nombre> --title "Bloqueado: <nombre>" --body "<causa resumida>"`.
+  - **Bloqueos / fallos** (`fix_failed`, conflicto de merge cuando `blocked` está en `notify_on`): invoca
+    `<script> notify --level error --implementation <nombre> --title "Bloqueado: <nombre>" --body "<causa resumida>"`.
+  - **Despliegue fallido tras integrar** (paso 7, subpaso 3, o paso 7.2 cuando la corrección no basta;
+    cuando `blocked` está en `notify_on`): invoca
+    `<script> notify --level error --action redeploy --implementation <nombre> --title "Despliegue fallido: <nombre>" --body "<paso/job que falló, run id y causa resumida en 2-4 líneas>"`.
+    Con el daemon activo adjunta los botones `[🛠 Corregir y relanzar]` y `[⏸ Lo reviso en la compu]`
+    (callback `<req_id>:redeploy`, que el daemon asocia al proyecto e implementación exactos). Al
+    pulsarlo, el daemon solo lanza `/apply-implementation <nombre> redeploy` si `allow_remote_release`
+    es `true`, no hay otra corrección en curso para esa implementación y no se superó
+    `max_redeploy_attempts` (default 2); en otro caso responde que se haga desde la computadora con
+    `/apply-implementation <nombre> redeploy`. Sin daemon, el aviso sale sin botones y con ese comando.
   - **Listo para release** (paso 7, cuando `ready_to_release` está en `notify_on`): invoca
     `<script> notify --level release --implementation <nombre> --title "Lista para release: <nombre>" --body "<resumen>"`.
     Nunca liberes a producción sin confirmación explícita; por defecto (`allow_remote_release: false`) el
@@ -142,10 +151,15 @@ instructions: |
     `ready_to_release`, úsala; si hay varias, muéstralas (como /show-implementations) y pide elegir.
   - Si su estado es `released` o `canceled`, infórmalo y termina. Excepción: con `mode: notify` y estado
     `released`, ve directo al paso 7.1 (sin tocar ramas ni fixes).
+  - Con `mode: redeploy`: exige `status: ready_to_release` y que la última entrada con resultado de
+    `release.executed` sea `failed` (código ya integrado, despliegue fallido). Si no se cumple, infórmalo
+    y termina sin tocar nada. Si se cumple, tras leer la configuración (siguiente viñeta) y asegurar el
+    proceso de escucha, ve directo al paso 7.2 (sin pasos 1.1 a 6 ni tocar la rama de trabajo).
   - Lee `fixes-config.yaml` (sección `implementations`) para `release`, `remote`, los defaults de ramas,
     `max_fixes_per_session` (default 2), `session_budget_points` y `workload_points` (opcionales),
     `subagent_model` y `subagent_model_by_size` (opcionales), `manifest_log_max_events` (opcional),
-    `subagent_batch_points` (default 4) y `subagent_batch_max_fixes` (default 3).
+    `subagent_batch_points` (default 4), `subagent_batch_max_fixes` (default 3) y
+    `remote.max_redeploy_attempts` (default 2).
   - Si `implementations.remote.enabled` es `true` y `auto_start_daemon` no es `false`, asegura el proceso
     de escucha en segundo plano ejecutando
     `<script> daemon start <nombre> --config fixes-config.yaml --output-path <base>`.
@@ -199,7 +213,7 @@ instructions: |
     `chore(impl): sincroniza manifiesto de <nombre>`.
 
   ### 4. Seleccionar el siguiente fix
-  - Si `mode` es `release`, ve al paso 7.
+  - Si `mode` es `release`, ve al paso 7. Si `mode` es `redeploy`, ve al paso 7.2.
   - Candidatos: fixes `pending` cuyos `depends_on` estén todos `implemented` (o `skipped`), en orden
     de `order`.
   - Si no hay candidatos y quedan fixes `pending` o `failed`: estado `blocked`; explica qué fix bloquea
@@ -384,8 +398,13 @@ instructions: |
        `gh run watch <id> --exit-status`; en `command`, ejecuta cada comando y detente ante el primer
        error. Registra cada paso en `release.executed` con resultado.
     4. Si todo terminó bien: `status: released`, `git.released_at`, evento `released`. Si el
-       despliegue falló: deja `status: ready_to_release`, evento `blocked` con el error, y repórtalo:
-       el código ya está integrado, solo falta desplegar.
+       despliegue falló: deja `status: ready_to_release`, registra en `release.executed` la entrada con
+       `result: failed`, `run_id`/comando y `detail` (error filtrado), evento `blocked` con el error, y
+       repórtalo: el código ya está integrado, solo falta desplegar. Si `implementations.remote.enabled`
+       es true y `blocked` está en `notify_on`, envía el aviso de despliegue fallido con
+       `telegram-bridge notify --level error --action redeploy` (sección "Comunicación remota") para que
+       el desarrollador pueda pulsar `[🛠 Corregir y relanzar]` o `[⏸ Lo reviso en la compu]`. En local,
+       indica la variante: `/apply-implementation <nombre> redeploy`.
     5. `git checkout <base_branch>`, aplica ahí la actualización final del manifiesto e índice, commit
        `chore(impl): libera <nombre>` y push.
        Si en el paso 7.1 se envió el correo (o falló), su registro y `casos-uso-testers.md` viajan en este
@@ -437,9 +456,78 @@ instructions: |
   - Con `mode: notify`: haz commit en `<base_branch>` del reporte y del manifiesto
     (`chore(impl): envía casos de uso de <nombre>`) y push; luego ve al paso 8.
 
+  ### 7.2 Corregir y relanzar un despliegue fallido (`mode: redeploy`)
+  - Precondición (verificada en el paso 1): `status: ready_to_release` y última ejecución de
+    `release.executed` con `result: failed`. El código de la implementación ya está en `<base_branch>` y
+    `<production_branch>`; aquí solo se corrige lo que impide desplegar.
+  - **Tope de intentos**: `release.redeploy_attempts` (0 si no existe) contra
+    `implementations.remote.max_redeploy_attempts` (default 2). Si ya se alcanzó: en una sesión lanzada
+    desde Telegram solo notifica (`notify --level error`, sin `--action`) que se agotaron los intentos
+    remotos y que se revise en la computadora, registra el evento `redeploy_failed` con `detail: max
+    attempts` y termina; en local, informa el tope y pregunta si se hace un intento más bajo su
+    responsabilidad. Si se continúa: incrementa `release.redeploy_attempts`, evento `redeploy_started`
+    (`attempt`, `channel: telegram|local`) y haz commit solo del manifiesto en `<base_branch>`
+    (`chore(impl): inicia corrección de despliegue de <nombre>`) con push.
+  - **Criterio seguridad primero (obligatorio en este modo)**: la corrección nunca debilita controles.
+    Prohibido: desactivar o saltar `npm audit` u otros escáneres, bajar `--audit-level`, agregar
+    `continue-on-error`/`|| true`, `npm audit fix --force` o subir versiones mayores sin validar su
+    impacto, saltar o borrar pruebas, relajar reglas de lint/tipos o RLS, o tocar secretos. Si la única
+    salida es aceptar un riesgo (p. ej. un aviso sin parche disponible), o la causa es ajena al
+    repositorio (credenciales, cuota, caída del proveedor, permisos) o demasiado compleja para una
+    corrección mínima, no la apliques: devuelve la pregunta al desarrollador (en remoto vía
+    `telegram-bridge ask` con la causa y las opciones razonables, incluida `pause:Pausar`), registra
+    `redeploy_failed` con la causa y termina.
+  - **Diagnóstico con salidas filtradas** (nunca vuelques logs completos al contexto):
+    - `ci`: toma el `run_id` de la entrada fallida de `release.executed` (o
+      `gh run list --workflow <ci_workflow> --commit <git.release_commit> --limit 1`), y revisa
+      `gh run view <id> --json jobs --jq '.jobs[] | select(.conclusion=="failure") | {name, steps: [.steps[] | select(.conclusion=="failure") | .name]}'`
+      y `gh run view <id> --log-failed | grep -nE "error|ERR!|fail|vulnerab|high|critical" | tail -n 60`
+      (ajusta el patrón al job; amplía con `tail` acotado solo si hace falta).
+    - `command`: vuelve a ejecutar solo el comando fallido redirigiendo a un archivo temporal y filtra
+      con `grep`/`tail`.
+    - Resume la causa en 2-4 líneas (job, paso, error) y decide la corrección mínima.
+  - **Corrección en rama hotfix**: `git fetch origin`, `git checkout <base_branch>`, `git pull --ff-only`,
+    `git checkout -b hotfix/<nombre>-deploy` (si existe, cámbiate a ella y actualízala con la base).
+    Verifica antes `git status --porcelain`; con cambios ajenos, detente como en el paso 2. Aplica la
+    corrección mínima (p. ej. actualizar la dependencia vulnerable a la versión parcheada dentro de su
+    rango, o `overrides`/`resolutions` hacia una versión parcheada compatible), y valida el scope afectado
+    con sus comandos de `validation`/`context-pack.md` (pruebas, build y el mismo control que falló, p. ej.
+    `npm audit --audit-level=high` en ese paquete). Si la validación falla y no hay corrección mínima
+    segura, aplica el criterio anterior. Commit `fix(deploy): <causa> en <nombre>` y
+    `git push -u origin hotfix/<nombre>-deploy`. Evento `redeploy_fix_ready` (rama, commit, archivos).
+  - **Confirmación explícita antes de integrar** (siempre; nunca integres sin ella):
+    - Remoto (`remote.enabled` true): `<script> ask --implementation <nombre> --title "Corrección de despliegue: <nombre>" --question "<causa>\n\nArchivos: <lista>\n\n<git diff --stat base...hotfix>\n\nValidación: <resultado>" --option "push:Sí, subir y relanzar" --option "pause:Pausar" --timeout <ask_timeout_sec>`.
+    - Local: muestra lo mismo y pide "Sí, subir y relanzar".
+    - Sin respuesta, timeout o `pause`: deja la rama hotfix subida, registra en `release.executed` una
+      entrada `{step: redeploy_fix, branch: hotfix/<nombre>-deploy, result: paused}`, evento
+      `redeploy_failed` con `detail: awaiting confirmation`, commit del manifiesto en `<base_branch>` y
+      termina indicando cómo retomarlo (`/apply-implementation <nombre> redeploy` reutiliza la rama).
+  - **Con confirmación** (`push`), registra la decisión en `decisions` y:
+    1. `git checkout <base_branch>`, `git pull --ff-only`,
+       `git merge --no-ff hotfix/<nombre>-deploy -m "merge: corrige despliegue de <nombre>"`; conflicto →
+       `git merge --abort`, reporta y detente. `git push origin <base_branch>`.
+    2. `git checkout <production_branch>`, `git pull --ff-only`, `git merge --ff-only <base_branch>` (sin
+       forzar nunca) y `git push origin <production_branch>`. Guarda el nuevo `git.release_commit`.
+    3. Despliegue: en `ci`, sigue la ejecución del nuevo commit (`gh run list ... --commit <sha>` y
+       `gh run watch <id> --exit-status`); si el push no dispara el pipeline o el proyecto define un comando
+       de relanzamiento (p. ej. `gh workflow run <ci_workflow> ...` documentado en sus reglas), úsalo. En
+       `command`, vuelve a ejecutar los comandos de `release.targets` desde el que falló. Agrega cada
+       ejecución a `release.executed` (`step: redeploy`, `attempt`, `run_id`/comando, `result`).
+    4. Si quedó bien: evento `redeploy_succeeded` y completa el paso 7 desde el subpaso 4: `status:
+       released`, `git.released_at`, evento `released`, correo del paso 7.1, commit de cierre
+       `chore(impl): libera <nombre>` en `<base_branch>` con push, y pregunta (local) si se borran la rama
+       de trabajo y la hotfix (en remoto no borres nada).
+    5. Si vuelve a fallar: evento `redeploy_failed` con el error filtrado, deja `ready_to_release`, commit
+       del manifiesto en `<base_branch>` y, si quedan intentos y `blocked` está en `notify_on`, envía otra
+       vez el aviso con `--action redeploy`; si no quedan, envía el aviso sin `--action` indicando que se
+       revise en la computadora.
+  - Responde siempre con la causa, la corrección, la rama hotfix, el resultado del despliegue y el
+    intento usado (`<n>/<max>`).
+
   ### 8. Índice y respuesta
   - Actualiza la fila de la implementación en `<base>/implementations/00-implementaciones.md`
     (estado, avance, fecha de liberación) en cada commit de manifiesto.
   - Termina siempre con: estado, avance `<implemented>/<total>`, rama actual, siguiente acción
-    (siguiente fix, paso manual pendiente, confirmación de release o "liberada") y, si aplica, el resultado
+    (siguiente fix, paso manual pendiente, confirmación de release, corrección de despliegue con
+    `/apply-implementation <nombre> redeploy` o "liberada") y, si aplica, el resultado
     del correo de casos de uso (enviado a quién, o por qué no).

@@ -5,6 +5,8 @@ Solo usa la librería estándar de Python 3 (sin dependencias externas).
 Permite:
   - setup  : validar el token del bot y detectar tu chat_id autorizado.
   - notify : enviar avisos (presupuesto agotado, bloqueos, listo para release).
+             Con --action redeploy (despliegue fallido) el daemon adjunta
+             [🛠 Corregir y relanzar] / [⏸ Lo reviso en la compu].
   - ask    : solicitar una decisión con botones interactivos o texto libre.
   - watch  : orquestador local que ejecuta sesiones CLI de /apply-implementation,
              responde decisiones sin timeouts cortos y permite aprobar nuevas
@@ -16,6 +18,10 @@ Seguridad:
   - Nunca imprime tokens ni secretos; redacta el token ante errores de red.
   - Para release a producción exige allow_remote_release=true y confirmación
     textual exacta ("LIBERAR <nombre>"), nunca un solo botón.
+  - Corregir y relanzar un despliegue fallido (código ya integrado) también exige
+    allow_remote_release=true, respeta max_redeploy_attempts y no lanza dos
+    correcciones a la vez; el agente pide otra confirmación (diff + causa) antes
+    de integrar y subir la corrección.
 """
 import argparse
 import getpass
@@ -563,7 +569,15 @@ def cmd_notify(args):
     project_name = Path(project_dir).name
     tagged_title = format_project_title(args.title, project_name, args.implementation)
     url = args.url or (detect_github_branch_url() if args.include_github_url else None)
-    text = format_message(args.level, tagged_title, args.body, footer=args.footer)
+    action = getattr(args, "action", "") or ""
+    footer = args.footer
+    if action == REDEPLOY_ACTION and not args.implementation:
+        sys.exit("[ERROR] --action redeploy requiere --implementation <nombre>.")
+    if action == REDEPLOY_ACTION and not is_daemon_running(runtime_dir):
+        # Sin daemon no hay quién escuche el botón: aviso plano con la variante local.
+        local_hint = f"Sin escucha activa: corrige y relanza desde la compu con /apply-implementation {args.implementation} redeploy"
+        footer = f"{footer}\n{local_hint}" if footer else local_hint
+    text = format_message(args.level, tagged_title, args.body, footer=footer)
     markup = build_inline_keyboard("notify", [], url=url, url_label=args.url_label)
 
     if args.dry_run:
@@ -571,6 +585,7 @@ def cmd_notify(args):
             "status": "dry_run",
             "chat_ids": chat_ids,
             "level": args.level,
+            "action": action or None,
             "title": tagged_title,
             "runtime_dir": str(runtime_dir),
             "url": url,
@@ -602,6 +617,36 @@ def cmd_notify(args):
         })
         print(json.dumps({
             "status": "queued_to_daemon",
+            "req_id": req_id,
+            "project_name": project_name,
+            "implementation": args.implementation,
+            "sent_at": now_iso(),
+        }, ensure_ascii=False))
+        return
+
+    # Despliegue fallido con daemon activo: el daemon adjunta [🛠 Corregir y relanzar] /
+    # [⏸ Lo reviso en la compu] y escucha la pulsación (callback <req_id>:redeploy).
+    if action == REDEPLOY_ACTION and is_daemon_running(runtime_dir):
+        req_id = secrets.token_hex(4)
+        _atomic_write_json(runtime_dir / "requests" / f"{req_id}.json", {
+            "req_id": req_id,
+            "kind": REDEPLOY_ACTION,
+            "level": "error",
+            "title": tagged_title,
+            "question": args.body,
+            "footer": args.footer,
+            "url": url,
+            "url_label": args.url_label,
+            "project_key": make_project_key(project_dir, args.implementation),
+            "project_dir": project_dir,
+            "project_name": project_name,
+            "output_path": args.output_path,
+            "implementation": args.implementation,
+            "created_at": now_iso(),
+        })
+        print(json.dumps({
+            "status": "queued_to_daemon",
+            "action": REDEPLOY_ACTION,
             "req_id": req_id,
             "project_name": project_name,
             "implementation": args.implementation,
@@ -1019,6 +1064,75 @@ def cmd_watch(args):
             )
             continue
 
+        # 3a. ¿Release integrado pero con despliegue fallido? → ofrecer corregir y relanzar.
+        if deploy_failed_in_manifest(manifest):
+            local_cmd = f"/apply-implementation {args.implementation_name} redeploy"
+            attempts = redeploy_attempts_from_manifest(manifest)
+            max_att = _int_or(remote_cfg.get("max_redeploy_attempts"), DEFAULT_MAX_REDEPLOY_ATTEMPTS)
+            options = redeploy_options(attempts, max_att) if allow_remote_release else []
+            if not options:
+                reason = (
+                    f"Se alcanzó el tope de {max_att} intentos remotos de corrección."
+                    if allow_remote_release else
+                    "El release remoto está desactivado (allow_remote_release: false)."
+                )
+                client.send_message(
+                    target_chat,
+                    format_message(
+                        "error",
+                        f"Despliegue fallido: {args.implementation_name}",
+                        summary + f"\n\nEl código ya está integrado; falló el despliegue. {reason}\n"
+                        f"Corrige y relanza desde la compu con:\n{local_cmd}",
+                    ),
+                    reply_markup=build_inline_keyboard("rdp", [], url=gh_url),
+                )
+                return
+            req_id = secrets.token_hex(4)
+            msg_html = format_message(
+                "error",
+                f"Despliegue fallido: {args.implementation_name}",
+                summary + "\n\nEl código ya está integrado; falló el despliegue.",
+                footer=(
+                    f"🛠 Corregir y relanzar: diagnostica, corrige en hotfix/{args.implementation_name}-deploy, "
+                    f"valida y pide confirmación antes de subir (intento {attempts + 1}/{max_att})."
+                ),
+            )
+            client.flush_pending_updates()
+            sent = client.send_message(
+                target_chat, msg_html, reply_markup=build_inline_keyboard(req_id, options, url=gh_url)
+            )
+            ans = poll_for_response(
+                client, chat_ids, target_chat, req_id, dict(options),
+                timeout_sec=args.decision_timeout, on_status_cmd=status_callback,
+            )
+            if ans["status"] == "answered" and ans.get("choice") == REDEPLOY_ACTION:
+                client.edit_message_text(
+                    target_chat, sent.get("message_id"),
+                    msg_html + "\n\n🛠 <b>Lanzando agente de corrección…</b>",
+                    reply_markup={"inline_keyboard": []},
+                )
+                rdp_cmd = agent_cmd_tpl.format(
+                    name=agent_target_name(args.implementation_name, REDEPLOY_ACTION), mode=REDEPLOY_ACTION
+                )
+                subprocess.run(agent_argv(rdp_cmd), env=agent_env())
+                final_m = load_yaml_file(manifest_path)
+                final_s, _ = summarize_manifest(final_m, args.implementation_name)
+                client.send_message(
+                    target_chat,
+                    format_message(
+                        "success" if final_m.get("status") == "released" else "error",
+                        f"Resultado de corrección y relanzamiento: {args.implementation_name}",
+                        final_s,
+                    ),
+                )
+            else:
+                client.edit_message_text(
+                    target_chat, sent.get("message_id"),
+                    msg_html + f"\n\n⏸️ <i>Queda para revisarlo en la compu: {html.escape(local_cmd)}</i>",
+                    reply_markup={"inline_keyboard": []},
+                )
+            return
+
         # 3. ¿Lista para release?
         if status == "ready_to_release":
             if not allow_remote_release:
@@ -1317,13 +1431,117 @@ def register_project_in_daemon(runtime_dir, project_dir, impl_name, remote_cfg, 
         "agent_command": remote_cfg.get("agent_command") or prev.get("agent_command") or "",
         "max_remote_sessions": int(remote_cfg.get("max_remote_sessions", prev.get("max_remote_sessions", 3))),
         "allow_remote_release": bool(remote_cfg.get("allow_remote_release", prev.get("allow_remote_release", False))),
+        "max_redeploy_attempts": _int_or(remote_cfg.get("max_redeploy_attempts", prev.get("max_redeploy_attempts")), DEFAULT_MAX_REDEPLOY_ATTEMPTS),
         "sessions_started": int(prev.get("sessions_started", 0)),
+        "redeploy_launches": int(prev.get("redeploy_launches", 0)),
         "paused": False,
         "registered_at": prev.get("registered_at") or now,
         "updated_at": now,
     }
     save_projects_registry(runtime_dir, projects)
     return key, projects
+
+
+# ── Corrección y relanzamiento de un despliegue fallido (mode: redeploy) ────
+
+REDEPLOY_ACTION = "redeploy"
+DEFAULT_MAX_REDEPLOY_ATTEMPTS = 2
+REDEPLOY_MARKER_MAX_AGE_SEC = 6 * 3600
+REDEPLOY_REQUEST_MAX_AGE_SEC = 7 * 86400
+REDEPLOY_OPTIONS = [
+    ("redeploy", "🛠 Corregir y relanzar"),
+    ("later", "⏸ Lo reviso en la compu"),
+]
+
+
+def _int_or(val, default):
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def deploy_failed_in_manifest(manifest):
+    """True si la implementación ya está integrada pero su despliegue falló:
+    `status: ready_to_release` y la última ejecución con resultado en
+    `release.executed` terminó en failed/error."""
+    if not isinstance(manifest, dict) or manifest.get("status") != "ready_to_release":
+        return False
+    release = manifest.get("release") or {}
+    executed = release.get("executed") if isinstance(release, dict) else None
+    if not isinstance(executed, list):
+        return False
+    for item in reversed(executed):
+        if isinstance(item, dict) and item.get("result"):
+            return str(item.get("result")).lower() in ("failed", "error", "failure")
+    return False
+
+
+def redeploy_attempts_from_manifest(manifest):
+    release = (manifest or {}).get("release") if isinstance(manifest, dict) else None
+    if not isinstance(release, dict):
+        return 0
+    return _int_or(release.get("redeploy_attempts"), 0)
+
+
+def redeploy_attempts(entry, manifest):
+    """Intentos ya usados: el mayor entre el manifiesto (lo registra el agente) y
+    los lanzamientos remotos del daemon (cubre sesiones que murieron antes de escribir)."""
+    return max(redeploy_attempts_from_manifest(manifest), _int_or((entry or {}).get("redeploy_launches"), 0))
+
+
+def redeploy_options(attempts, max_attempts):
+    """Botones del aviso de despliegue fallido; vacío si se alcanzó el tope."""
+    return list(REDEPLOY_OPTIONS) if attempts < max_attempts else []
+
+
+def redeploy_marker_path(runtime_dir, project_key):
+    digest = hashlib.sha256(str(project_key).encode("utf-8")).hexdigest()[:16]
+    return Path(runtime_dir) / "redeploy-running" / f"{digest}.json"
+
+
+def redeploy_in_progress(runtime_dir, project_key, now_ts=None):
+    """Devuelve el marcador si hay una corrección en curso para ese proyecto/implementación.
+    Limpia marcadores de procesos terminados o más viejos que REDEPLOY_MARKER_MAX_AGE_SEC."""
+    path = redeploy_marker_path(runtime_dir, project_key)
+    if not path.exists():
+        return None
+    try:
+        info = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        info = {}
+    pid = _int_or(info.get("pid"), 0)
+    started = float(info.get("started_ts") or 0)
+    now_ts = time.time() if now_ts is None else now_ts
+    alive = False
+    if pid > 0:
+        try:
+            # Recoge al hijo si ya terminó (evita zombis que _pid_alive vería vivos).
+            done_pid, _ = os.waitpid(pid, os.WNOHANG)
+            alive = done_pid == 0
+        except ChildProcessError:
+            alive = _pid_alive(pid)
+        except OSError:
+            alive = False
+    if alive and (now_ts - started) < REDEPLOY_MARKER_MAX_AGE_SEC:
+        return info
+    path.unlink(missing_ok=True)
+    return None
+
+
+def write_redeploy_marker(runtime_dir, project_key, pid, attempt):
+    _atomic_write_json(redeploy_marker_path(runtime_dir, project_key), {
+        "project_key": project_key,
+        "pid": int(pid or 0),
+        "attempt": int(attempt),
+        "started_at": now_iso(),
+        "started_ts": time.time(),
+    })
+
+
+def agent_target_name(impl_name, mode):
+    """Argumento {name} del agent_command: '<impl>' o '<impl> <modo>' para release/redeploy."""
+    return f"{impl_name} {mode}" if mode in ("release", REDEPLOY_ACTION) else impl_name
 
 
 def _load_env_from_config(args):
@@ -1558,10 +1776,7 @@ def cmd_daemon_run(args):
         project_dir = entry.get("project_dir") or os.getcwd()
         if not tpl or not impl_name:
             return False
-        cmd_str = tpl.format(
-            name=f"{impl_name} release" if mode == "release" else impl_name,
-            mode=mode,
-        )
+        cmd_str = tpl.format(name=agent_target_name(impl_name, mode), mode=mode)
         argv = agent_argv(cmd_str)
         if not argv or not resolve_executable(argv[0]):
             print(
@@ -1573,17 +1788,64 @@ def cmd_daemon_run(args):
             return False
         print(f"[{now_iso()}] [DAEMON] Lanzando sesión ({entry.get('project_name')} · {impl_name}, {mode}): {shlex.join(argv)}", flush=True)
         try:
-            subprocess.Popen(
+            # Devuelve el Popen (verdadero) para que el redeploy registre el pid del marcador.
+            return subprocess.Popen(
                 argv,
                 cwd=project_dir,
                 env=agent_env(),
                 stdin=subprocess.DEVNULL,
                 start_new_session=True,
             )
-            return True
         except Exception as e:
             print(f"[{now_iso()}] [ERROR] Falló al lanzar agente en {project_dir}: {e}", flush=True)
             return False
+
+    redeploy_req_dir = runtime_dir / "redeploy-requests"
+
+    def persist_redeploy_request(meta):
+        data = dict(meta)
+        data.pop("created_at", None)
+        data.setdefault("created_ts", time.time())
+        _atomic_write_json(redeploy_req_dir / f"{meta['req_id']}.json", data)
+
+    def drop_redeploy_request(req_id):
+        (redeploy_req_dir / f"{req_id}.json").unlink(missing_ok=True)
+
+    def restore_redeploy_requests():
+        """Los botones de despliegue fallido sobreviven a reinicios del daemon."""
+        if not redeploy_req_dir.exists():
+            return
+        for f in redeploy_req_dir.glob("*.json"):
+            try:
+                meta = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                f.unlink(missing_ok=True)
+                continue
+            if time.time() - float(meta.get("created_ts") or 0) > REDEPLOY_REQUEST_MAX_AGE_SEC or not meta.get("req_id"):
+                f.unlink(missing_ok=True)
+                continue
+            meta["created_at"] = time.monotonic()
+            with state_lock:
+                active_requests[meta["req_id"]] = meta
+
+    def supersede_redeploy_requests(project_key):
+        """Un aviso nuevo de despliegue fallido reemplaza a los anteriores del mismo proyecto."""
+        with state_lock:
+            old = [r for r in active_requests.values() if r.get("kind") == REDEPLOY_ACTION and r.get("project_key") == project_key]
+            for r in old:
+                active_requests.pop(r["req_id"], None)
+        for r in old:
+            drop_redeploy_request(r["req_id"])
+            try:
+                client.edit_message_text(
+                    target_chat, r.get("msg_id"),
+                    r.get("html_text", "") + "\n\n<i>Reemplazado por un aviso más reciente.</i>",
+                    reply_markup={"inline_keyboard": []},
+                )
+            except Exception:
+                pass
+
+    restore_redeploy_requests()
 
     def format_all_status():
         projects = load_projects_registry(runtime_dir)
@@ -1595,6 +1857,8 @@ def cmd_daemon_run(args):
             impl_n = entry.get("implementation", "?")
             mp = manifest_for_entry(entry)
             paused_tag = " [PAUSADO]" if entry.get("paused") else ""
+            if redeploy_in_progress(runtime_dir, entry.get("key") or make_project_key(entry.get("project_dir") or "", impl_n)):
+                paused_tag += " [CORRIGIENDO DESPLIEGUE]"
             if mp and mp.exists():
                 s, _ = summarize_manifest(load_yaml_file(mp), impl_n)
                 blocks.append(f"• {pname} · {impl_n}{paused_tag}\n{s}")
@@ -1669,6 +1933,55 @@ def cmd_daemon_run(args):
                                     "options_map": dict(opts),
                                     "created_at": time.monotonic(),
                                 }
+                        last_activity[0] = time.monotonic()
+                        continue
+
+                    if kind == REDEPLOY_ACTION:
+                        mp = manifest_for_entry(entry) if entry else None
+                        manifest = load_yaml_file(mp) if (mp and mp.exists()) else {}
+                        attempts = redeploy_attempts(entry, manifest)
+                        max_att = _int_or((entry or {}).get("max_redeploy_attempts"), DEFAULT_MAX_REDEPLOY_ATTEMPTS)
+                        local_cmd = f"/apply-implementation {impl_name} redeploy"
+                        can_launch = bool(entry and entry.get("agent_command"))
+                        opts = redeploy_options(attempts, max_att) if can_launch else []
+                        if opts:
+                            footer = (
+                                "🛠 Corregir y relanzar: un agente diagnostica la falla, la corrige en "
+                                f"hotfix/{impl_name}-deploy, valida y te pide confirmación aquí antes de subir "
+                                f"a producción (intento {attempts + 1}/{max_att})."
+                            )
+                        elif can_launch:
+                            footer = f"Se alcanzó el tope de {max_att} intentos remotos de corrección. Revísalo desde la compu: {local_cmd}"
+                        else:
+                            footer = f"No hay agent_command para lanzar la corrección. Desde la compu: {local_cmd}"
+                        if payload.get("footer"):
+                            footer = f"{payload['footer']}\n{footer}"
+                        title = format_project_title(
+                            payload.get("title") or f"Despliegue fallido: {impl_name}",
+                            project_name, impl_name,
+                        )
+                        msg_html = format_message("error", title, payload.get("question") or "", footer=footer)
+                        if opts:
+                            supersede_redeploy_requests(project_key)
+                        markup = build_inline_keyboard(req_id, opts, url=payload.get("url"), url_label=payload.get("url_label", "Ver en GitHub"))
+                        sent = client.send_message(target_chat, msg_html, reply_markup=markup)
+                        if opts:
+                            meta = {
+                                "kind": REDEPLOY_ACTION,
+                                "req_id": req_id,
+                                "project_key": project_key,
+                                "project_dir": project_dir,
+                                "project_name": project_name,
+                                "output_path": payload.get("output_path") or ".ia/results",
+                                "implementation": impl_name,
+                                "msg_id": sent.get("message_id"),
+                                "html_text": msg_html,
+                                "options_map": dict(opts),
+                                "created_at": time.monotonic(),
+                            }
+                            with state_lock:
+                                active_requests[req_id] = meta
+                            persist_redeploy_request(meta)
                         last_activity[0] = time.monotonic()
                         continue
 
@@ -1750,6 +2063,76 @@ def cmd_daemon_run(args):
             )
             return
 
+        if kind == REDEPLOY_ACTION:
+            local_cmd = f"/apply-implementation {impl_name} redeploy"
+            if choice != "redeploy":
+                suffix = f"\n\n⏸️ <i>Queda para revisarlo en la compu: {html.escape(local_cmd)}</i>"
+            elif not entry:
+                suffix = (
+                    "\n\n⚠️ <i>El proyecto ya no está registrado en la escucha. Desde la compu: "
+                    f"{html.escape(local_cmd)}</i>"
+                )
+            elif not entry.get("allow_remote_release"):
+                suffix = (
+                    "\n\n🔒 <i>El release remoto está desactivado (allow_remote_release: false). "
+                    f"Corrige y relanza desde la compu: {html.escape(local_cmd)}</i>"
+                )
+            else:
+                mp = manifest_for_entry(entry)
+                manifest = load_yaml_file(mp) if (mp and mp.exists()) else {}
+                st = manifest.get("status") if isinstance(manifest, dict) else None
+                running = redeploy_in_progress(runtime_dir, project_key)
+                attempts = redeploy_attempts(entry, manifest)
+                max_att = _int_or(entry.get("max_redeploy_attempts"), DEFAULT_MAX_REDEPLOY_ATTEMPTS)
+                if running:
+                    # Pulsación repetida con una corrección en curso: no se lanza otra; el botón sigue activo.
+                    with state_lock:
+                        active_requests[req_id] = req_meta
+                    client.send_message(target_chat, format_message(
+                        "info",
+                        format_project_title("Corrección en curso", req_meta.get("project_name", ""), impl_name),
+                        f"Ya hay un agente corrigiendo el despliegue (intento {running.get('attempt', '?')}, "
+                        f"desde {running.get('started_at', '?')}). No se lanza otro.",
+                    ))
+                    return
+                if st == "released":
+                    suffix = "\n\n✅ <i>La implementación ya está liberada; no hay nada que relanzar.</i>"
+                elif _pyyaml is not None and manifest and not deploy_failed_in_manifest(manifest):
+                    suffix = (
+                        f"\n\nℹ️ <i>El manifiesto ya no registra un despliegue fallido (estado: {html.escape(str(st))}); "
+                        "no se lanzó nada.</i>"
+                    )
+                elif attempts >= max_att:
+                    suffix = (
+                        f"\n\n🛑 <i>Se alcanzó el tope de {max_att} intentos remotos de corrección. "
+                        f"Revísalo desde la compu: {html.escape(local_cmd)}</i>"
+                    )
+                else:
+                    proc = launch_agent_for_project(entry, mode=REDEPLOY_ACTION)
+                    if proc:
+                        write_redeploy_marker(runtime_dir, project_key, getattr(proc, "pid", 0), attempts + 1)
+                        update_project_field(
+                            project_key,
+                            redeploy_launches=_int_or(entry.get("redeploy_launches"), 0) + 1,
+                            paused=False,
+                        )
+                        suffix = (
+                            f"\n\n🛠 <b>Agente de corrección lanzado (intento {attempts + 1}/{max_att}).</b>\n"
+                            "<i>Te pedirá confirmación aquí antes de integrar y subir a producción.</i>"
+                        )
+                    else:
+                        suffix = (
+                            "\n\n⚠️ <i>No se pudo lanzar el agente (revisa agent_command y el log del daemon). "
+                            f"Desde la compu: {html.escape(local_cmd)}</i>"
+                        )
+            drop_redeploy_request(req_id)
+            client.edit_message_text(
+                target_chat, req_meta["msg_id"],
+                req_meta["html_text"] + suffix,
+                reply_markup={"inline_keyboard": []},
+            )
+            return
+
         # kind == "ask"
         timed_out_flag = timed_out_dir / f"{req_id}.flag"
         caller_gone = timed_out_flag.exists()
@@ -1805,7 +2188,9 @@ def cmd_daemon_run(args):
     def prune_finished_projects():
         """Retira proyectos ya terminados (released/canceled) y devuelve cuántos siguen activos."""
         with state_lock:
-            busy_keys = {r.get("project_key") for r in active_requests.values()}
+            # Un botón de redeploy pendiente no retiene un proyecto ya liberado/cancelado.
+            busy_keys = {r.get("project_key") for r in active_requests.values() if r.get("kind") != REDEPLOY_ACTION}
+        removed = []
         with _FileLock(runtime_dir / "daemon.lock"):
             projects = load_projects_registry(runtime_dir)
             if not projects:
@@ -1820,10 +2205,27 @@ def cmd_daemon_run(args):
                     if st in ("released", "canceled"):
                         print(f"[{now_iso()}] [DAEMON] Retirando proyecto terminado: {k} ({st})", flush=True)
                         del projects[k]
+                        removed.append(k)
                         changed = True
             if changed:
                 save_projects_registry(runtime_dir, projects)
-            return len(projects)
+            remaining = len(projects)
+        if removed:
+            with state_lock:
+                stale = [r for r in active_requests.values() if r.get("kind") == REDEPLOY_ACTION and r.get("project_key") in removed]
+                for r in stale:
+                    active_requests.pop(r["req_id"], None)
+            for r in stale:
+                drop_redeploy_request(r["req_id"])
+                try:
+                    client.edit_message_text(
+                        target_chat, r.get("msg_id"),
+                        r.get("html_text", "") + "\n\n✅ <i>La implementación ya terminó (liberada o cancelada).</i>",
+                        reply_markup={"inline_keyboard": []},
+                    )
+                except Exception:
+                    pass
+        return remaining
 
     try:
         offset = client.get_offset()
@@ -2090,6 +2492,7 @@ def update_fixes_config_remote(config_path, remote_values):
         f'    notify_on:\n{notify_yaml}\n'
         f'    allow_remote_release: {"true" if remote_values["allow_remote_release"] else "false"}\n'
         f'    max_remote_sessions: {remote_values["max_remote_sessions"]}\n'
+        f'    max_redeploy_attempts: {remote_values.get("max_redeploy_attempts", DEFAULT_MAX_REDEPLOY_ATTEMPTS)}\n'
         f'    agent_command: {agent_cmd_val}\n'
     )
     if not p.exists():
@@ -2197,6 +2600,7 @@ def cmd_configure(args):
         "notify_on": notify_on,
         "allow_remote_release": _str_to_bool(args.allow_remote_release),
         "max_remote_sessions": int(args.max_sessions),
+        "max_redeploy_attempts": int(args.max_redeploy_attempts),
         "agent_command": absolutize_agent_command(args.agent_command) if args.agent_command else None,
     }
     update_fixes_config_remote(args.config, remote_values)
@@ -2213,7 +2617,8 @@ def cmd_configure(args):
                 f"Proyecto: {Path.cwd().name}\n"
                 f"Auto-escucha al correr implementaciones: {'Sí' if remote_values['auto_start_daemon'] else 'No'}\n"
                 f"Relanzar sesiones CLI: {remote_values['agent_command'] or 'Manual (solo alertas/decisiones)'}\n"
-                f"Release remoto: {'Habilitado (requiere texto LIBERAR)' if remote_values['allow_remote_release'] else 'Desactivado (solo desde tu compu)'}",
+                f"Release remoto: {'Habilitado (requiere texto LIBERAR)' if remote_values['allow_remote_release'] else 'Desactivado (solo desde tu compu)'}\n"
+                f"Corregir y relanzar despliegue fallido: {'Botón [🛠 Corregir y relanzar], máx. ' + str(remote_values['max_redeploy_attempts']) + ' intentos' if remote_values['allow_remote_release'] else 'Solo desde tu compu (/apply-implementation <nombre> redeploy)'}",
             ),
         )
         test_sent = True
@@ -2263,6 +2668,7 @@ def main():
     p_cfg.add_argument("--script", default="", help="Ruta al script telegram-bridge para guardar en fixes-config.yaml.")
     p_cfg.add_argument("--agent-command", default="", help='Comando CLI para relanzar sesiones, ej. \'claude -p "/apply-implementation {name}"\'.')
     p_cfg.add_argument("--max-sessions", type=int, default=3, help="Tope de sesiones remotas consecutivas.")
+    p_cfg.add_argument("--max-redeploy-attempts", type=int, default=DEFAULT_MAX_REDEPLOY_ATTEMPTS, help="Tope de intentos remotos de corregir y relanzar un despliegue fallido (default 2).")
     p_cfg.add_argument("--ask-timeout", type=int, default=300, help="Segundos de espera síncrona antes de delegar al daemon.")
     p_cfg.add_argument("--notify-on", default="budget,decision,blocked,ready_to_release", help="Eventos separados por coma.")
     p_cfg.add_argument("--allow-remote-release", default="false", help="true|false (default false).")
@@ -2284,6 +2690,7 @@ def main():
     p_notify.add_argument("--include-github-url", action="store_true", help="Detecta automáticamente la URL de la rama en GitHub.")
     p_notify.add_argument("--implementation", default="", help="Nombre de la implementación (permite botones de sesión vía daemon).")
     p_notify.add_argument("--output-path", default=".ia/results", help="Ruta base de resultados.")
+    p_notify.add_argument("--action", choices=["", REDEPLOY_ACTION], default="", help="Botones de acción vía daemon: 'redeploy' adjunta [🛠 Corregir y relanzar] / [⏸ Lo reviso en la compu] (despliegue fallido; requiere --implementation).")
     p_notify.add_argument("--dry-run", action="store_true", help="Construye el mensaje sin enviarlo.")
     p_notify.set_defaults(func=cmd_notify)
 
