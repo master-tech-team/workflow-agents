@@ -26,12 +26,17 @@ instructions: |
   - Carga restante: suma de `workload.points` de los fixes `pending` o `failed` (2 si un fix no tiene
     estimación) y sesiones estimadas, simulando el reparto en orden con
     `implementations.session_budget_points` y `max_fixes_per_session` de `fixes-config.yaml`.
+  - Canal de control: `control` del manifiesto (`remote` = se administra desde Telegram, `local` = desde
+    la computadora). Si falta (manifiestos anteriores a 1.7.0): `remote` si la implementación tiene entrada
+    en `projects.json` del daemon (`<script> session control <nombre>` lo resuelve cuando
+    `implementations.remote.enabled` es true), si no `local`.
   - Siguiente fix: el primer `pending` con dependencias cumplidas. Bloqueos: fixes `failed`, pasos
     manuales pendientes cuyo `before_fix` es el siguiente fix, o dependencias sin cumplir.
 
   ### 3. Presentar
   - Vista de lista (`active` o `all`), una fila por implementación:
-    `| Implementación | Estado | Avance | Carga restante | Rama | Siguiente | Bloqueos |`
+    `| Implementación | Estado | Canal | Avance | Carga restante | Rama | Siguiente | Bloqueos |`
+    con el canal como `📲 remoto` o `🖥 local`.
     con la carga restante como `14 pts ≈ 3 sesiones`.
     con el avance como `5/10 (50 %)` y una barra de 10 bloques (█ implementado, ░ pendiente).
     Marca con "←" la implementación cuya rama es la actual.
@@ -39,4 +44,6 @@ instructions: |
     (`orden | hash | scope | título | carga | estado | commit`, con la carga como `M·2` y, si existe
     `workload.actual`, los tokens reales, p. ej. `M·2 (102k)`), la carga restante con las sesiones
     estimadas, los pasos manuales con su estado y el registro de release si existe.
-  - Termina con la acción sugerida, p. ej. `/apply-implementation <nombre>`.
+  - Termina con la acción sugerida según el canal: `local` → `/apply-implementation <nombre>`; `remote` →
+    en Telegram `/run <proyecto> <nombre>` (o `/apply-implementation <nombre> control-local` para traerla
+    a la computadora).

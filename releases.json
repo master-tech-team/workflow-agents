@@ -1,9 +1,34 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.6.0",
+  "latest": "1.7.1",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.7.1",
+      "date": "2026-12-02",
+      "title": "Sesiones remotas que no se quedan calladas y un solo daemon por bot",
+      "breaking": false,
+      "highlights": [
+        "Las sesiones que lanza el daemon llevan CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0: claude -p ya no corta subagentes a los 10 min dejando fixes a medias.",
+        "El daemon detecta sesiones que terminan sin avisar o con el árbol sucio y lo reporta en Telegram con botones: guardar lo hecho en stash y relanzar, o revisarlo en la compu. Avisa también de sesiones vivas sin avances en 90 min.",
+        "Un solo daemon por bot: nunca borra un daemon.pid ajeno, adopta un daemon vivo sin registro, daemon stop fuerza el cierre y ante HTTP 409 persistente elimina duplicados locales o avisa que otro equipo usa el bot.",
+        "/apply-implementation recupera trabajo a medias de una sesión interrumpida (stash + rehacer el fix) y con remoto activo nunca se detiene sin avisar por Telegram."
+      ]
+    },
+    {
+      "version": "1.7.0",
+      "date": "2026-12-01",
+      "title": "Crear y lanzar implementaciones desde Telegram, canal de control remoto/local y /help con sugerencias",
+      "breaking": false,
+      "highlights": [
+        "`/new <proyecto> <nombre> <descripción>` planifica una implementación en remoto (requiere `allow_remote_create: true`, default false): valida slug, unicidad, rama base, árbol limpio y una sesión por proyecto; la descripción viaja en un archivo 0600, nunca por shell. Al terminar llega el plan con `[▶ Iniciar implementación]` / `[⏸ Dejar planificada]`.",
+        "`/run <proyecto> <nombre>` inicia o continúa una implementación planned/in_progress/blocked con control remoto; `/projects` lista los proyectos conocidos (installations.json + known_projects.json, mismo bot).",
+        "Canal de control por implementación (`control: remote|local`): lo iniciado en Telegram se administra allí y lo local en la compu; `/take` y `/apply-implementation <nombre> control-local` lo transfieren; el daemon rechaza acciones remotas sobre implementaciones locales.",
+        "`/help [proyecto]` con comandos y sugerencias de próximas ejecuciones calculadas del estado real (botones solo para `/run`); menú del bot vía setMyCommands."
+      ],
+      "migration_notes": "Actualiza scripts y prompts (`check-updates`). Para crear desde Telegram agrega `implementations.remote.allow_remote_create: true` (opcional `generate_command`) o vuelve a correr `/config-telegram`. Reinicia el daemon (`/stop` y `telegram-bridge daemon start` dentro del proyecto) para cargar el script nuevo. Manifiestos existentes sin `control`: se tratan como `remote` si están registrados en el daemon y como `local` si no; usa `/take` o `control-local` para fijarlo."
+    },
     {
       "version": "1.6.0",
       "date": "2026-12-01",

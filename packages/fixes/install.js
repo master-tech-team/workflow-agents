@@ -506,17 +506,17 @@ async function main() {
     },
     'generate-implementation': {
       name: 'generate-implementation',
-      description: 'Planifica una funcionalidad completa como implementación con nombre corto (ej. renta-departamentos): genera vía generate-fix o adopta los fixes que la componen, los ordena por dependencias, registra pasos manuales y crea su manifiesto en .ia/results/implementations/<nombre>/',
+      description: 'Planifica una funcionalidad completa como implementación con nombre corto (ej. renta-departamentos): genera vía generate-fix o adopta los fixes que la componen, los ordena por dependencias, registra pasos manuales y crea su manifiesto en .ia/results/implementations/<nombre>/. También corre en modo remoto desde Telegram (/new, remote-request:<ruta>) y fija el canal de control (remote|local)',
       promptFile: 'generate-implementation-prompt.yaml'
     },
     'apply-implementation': {
       name: 'apply-implementation',
-      description: 'Comienza o continúa una implementación: crea o se cambia a su rama feature/<nombre>, aplica sus fixes en orden vía apply-fix con un commit por fix, se detiene en pasos manuales y al completar integra hacia la rama base y la de producción, sube y despliega previa confirmación. Modos: continue, one, release, notify y redeploy (corrige y relanza un despliegue fallido tras integrar)',
+      description: 'Comienza o continúa una implementación: crea o se cambia a su rama feature/<nombre>, aplica sus fixes en orden vía apply-fix con un commit por fix, se detiene en pasos manuales y al completar integra hacia la rama base y la de producción, sube y despliega previa confirmación. Modos: continue, one, release, notify, redeploy (corrige y relanza un despliegue fallido tras integrar) y control-local (trae a la compu una implementación administrada desde Telegram). Respeta el canal de control: lo iniciado en Telegram se administra allí y lo local, en local',
       promptFile: 'apply-implementation-prompt.yaml'
     },
     'show-implementations': {
       name: 'show-implementations',
-      description: 'Muestra las implementaciones en curso con su estado, avance en fixes (ej. 5/10), rama, siguiente fix y bloqueos. Solo lectura',
+      description: 'Muestra las implementaciones en curso con su estado, canal de control (remoto/local), avance en fixes (ej. 5/10), rama, siguiente fix y bloqueos. Solo lectura',
       promptFile: 'show-implementations-prompt.yaml'
     },
     'check-updates': {
@@ -526,7 +526,7 @@ async function main() {
     },
     'config-telegram': {
       name: 'config-telegram',
-      description: 'Asistente guiado para configurar Telegram en el proyecto (bot token, chat_id, auto-escucha en segundo plano, fixes-config.yaml y mensaje de prueba)',
+      description: 'Asistente guiado para configurar Telegram en el proyecto (bot token, chat_id, auto-escucha en segundo plano, creación remota con /new, fixes-config.yaml y mensaje de prueba)',
       promptFile: 'config-telegram-prompt.yaml'
     }
   };
@@ -616,12 +616,12 @@ Este índice describe las skills y comandos disponibles para el agente de IA en 
 - **[test-cases](skills/test-cases/SKILL.md)** (\`/test-cases\`): Identifica un proyecto por su nombre, escanea su código fuente y genera/extrae casos de uso para los testers en Markdown.
 
 ### 4. Implementaciones (funcionalidades de varios fixes)
-- **[generate-implementation](skills/generate-implementation/SKILL.md)** (\`/generate-implementation\`): Planifica una funcionalidad completa con un nombre corto (ej. \`renta-departamentos\`), genera o adopta sus fixes en orden de dependencias y crea su manifiesto de control.
-- **[apply-implementation](skills/apply-implementation/SKILL.md)** (\`/apply-implementation\`): Comienza o continúa la implementación en su rama \`feature/<nombre>\` (la crea o se cambia a ella), aplica los fixes con un commit por fix y, al terminar, integra, sube y despliega a producción previa confirmación. Soporta alertas y decisiones vía Telegram (\`implementations.remote\`). Con \`redeploy\` corrige y relanza un despliegue fallido tras integrar (botón \`[🛠 Corregir y relanzar]\` en Telegram, tope \`max_redeploy_attempts\`).
+- **[generate-implementation](skills/generate-implementation/SKILL.md)** (\`/generate-implementation\`): Planifica una funcionalidad completa con un nombre corto (ej. \`renta-departamentos\`), genera o adopta sus fixes en orden de dependencias y crea su manifiesto de control. Desde Telegram: \`/new <proyecto> <nombre> <descripción>\` (con \`allow_remote_create: true\`) la planifica en remoto y envía el plan con \`[▶ Iniciar implementación]\`.
+- **[apply-implementation](skills/apply-implementation/SKILL.md)** (\`/apply-implementation\`): Comienza o continúa la implementación en su rama \`feature/<nombre>\` (la crea o se cambia a ella), aplica los fixes con un commit por fix y, al terminar, integra, sube y despliega a producción previa confirmación. Soporta alertas y decisiones vía Telegram (\`implementations.remote\`). Con \`redeploy\` corrige y relanza un despliegue fallido tras integrar (botón \`[🛠 Corregir y relanzar]\` en Telegram, tope \`max_redeploy_attempts\`). Canal de control por implementación (\`control: remote|local\`): \`/run\` y \`/take <proyecto> <nombre>\` en Telegram, \`control-local\` en la compu.
 - **[show-implementations](skills/show-implementations/SKILL.md)** (\`/show-implementations\`): Muestra las implementaciones en curso y su avance (ej. 5/10).
 
 ### 5. Configuración remota y actualizaciones del paquete
-- **[config-telegram](skills/config-telegram/SKILL.md)** (\`/config-telegram\`): Asistente guiado que solicita tus datos de Telegram, guarda las credenciales en \`.env.telegram\` (protegido en \`.gitignore\`), activa la escucha automática en segundo plano y envía un mensaje de prueba.
+- **[config-telegram](skills/config-telegram/SKILL.md)** (\`/config-telegram\`): Asistente guiado que solicita tus datos de Telegram, guarda las credenciales en \`.env.telegram\` (protegido en \`.gitignore\`), activa la escucha automática en segundo plano, permite activar la creación remota (\`allow_remote_create\`) y envía un mensaje de prueba. En Telegram, \`/help\` lista los comandos y sugiere las próximas ejecuciones.
 - **[check-updates](skills/check-updates/SKILL.md)** (\`/check-updates\`): Verifica si existe una nueva versión de \`workflow-agents\`, muestra qué hay de nuevo desde la versión instalada y pregunta si deseas actualizar.
 
 ---

@@ -1,6 +1,6 @@
 ---
 name: config-telegram
-description: "Asistente guiado para configurar la comunicación remota vía Telegram Bot de /apply-implementation: solicita los datos necesarios, guarda credenciales en .env.telegram (excluido en .gitignore), detecta tu chat_id, actualiza fixes-config.yaml con auto-escucha y envía un mensaje de prueba."
+description: "Asistente guiado para configurar la comunicación remota vía Telegram Bot de /apply-implementation: solicita los datos necesarios, guarda credenciales en .env.telegram (excluido en .gitignore), detecta tu chat_id, actualiza fixes-config.yaml con auto-escucha (y, opcional, creación remota con /new) y envía un mensaje de prueba."
 ---
 
 # Config Telegram

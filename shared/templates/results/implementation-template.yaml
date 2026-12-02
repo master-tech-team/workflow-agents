@@ -10,6 +10,9 @@ description: |
 status: "planned"                            # planned | in_progress | blocked | ready_to_release | released | canceled
 created_at: "<ISO 8601>"
 created_by: "<usuario git o agente>"
+control: "local"                             # local (se administra desde la compu) | remote (desde Telegram: /new, /run, /take)
+control_since: "<ISO 8601>"
+control_by: "local:<usuario git>"            # o "telegram:<usuario>"
 
 git:
   base_branch: "dev"                         # rama de integración (de aquí nace la rama de trabajo)
@@ -90,7 +93,7 @@ progress:
 
 log:
   - at: "<ISO 8601>"
-    event: "created"                         # created | adopted_fix | branch_created | fix_implemented | fix_failed | test_cases_sent | notification_failed
+    event: "created"                         # created | adopted_fix | branch_created | fix_implemented | fix_failed | test_cases_sent | notification_failed | interrupted_session_recovered
                                              # | derived_fix_added | manual_step_done | blocked | released | canceled
                                              # | remote_decision_requested | remote_decision_received | budget_notified
     detail: "<detalle>"

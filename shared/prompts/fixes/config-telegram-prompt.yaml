@@ -54,6 +54,14 @@ instructions: |
      - **Eventos a notificar**: presupuesto agotado, decisiones/pasos manuales, bloqueos y listo para release (`budget,decision,blocked,ready_to_release`).
      - **Permitir release a producción desde Telegram**: `No` (`allow_remote_release: false`, recomendado; si elige `Sí`, recuérdale que siempre exigirá escribir exactamente `LIBERAR <nombre>`). Esta misma opción habilita el botón `[🛠 Corregir y relanzar]` cuando un despliegue falla tras integrar (el agente pide confirmación con el diff antes de subir la corrección).
      - **Tope de intentos remotos de corregir y relanzar un despliegue fallido**: `2` (`max_redeploy_attempts: 2`).
+     - **Permitir crear implementaciones desde Telegram (`/new <proyecto> <nombre> <descripción>`)**: pregunta
+       explícita, default `No` (`allow_remote_create: false`, fail-closed). Explica que con `Sí` el daemon
+       lanza `/generate-implementation` en este proyecto (solo en la rama base, con el árbol limpio y una
+       sesión a la vez) y que la descripción viaja en un archivo, nunca por shell. Requiere `agent_command`.
+     - **Comando de planeación remota (`generate_command`)**: por defecto se deriva de `agent_command`
+       reemplazando `/apply-implementation {name}` por
+       `/generate-implementation {name} remote-request:{request_file}`; solo pídelo si su CLI necesita otro
+       formato (placeholders `{name}` y `{request_file}`).
 
   ### 3. Aplicar la configuración con `telegram-bridge configure`
   - Si el desarrollador te dio el token en el chat, pásalo de forma segura por stdin (`--bot-token-stdin`)
@@ -75,6 +83,8 @@ instructions: |
       --auto-start-daemon <true|false> \
       --prevent-sleep <true|false> \
       --allow-remote-release <true|false> \
+      --allow-remote-create <true|false> \
+      [--generate-command '<plantilla>'] \
       --send-test
     ```
   - Verifica en la salida JSON que:
@@ -85,4 +95,11 @@ instructions: |
   ### 4. Confirmación final
   - Pregunta al desarrollador si le llegó el mensaje de prueba en Telegram.
   - Resume en 5 líneas qué quedó configurado (bot `@username`, `chat_id`, archivo `.env.telegram` protegido en `.gitignore`, `fixes-config.yaml` actualizado y auto-escucha activada).
-  - Indícale que la próxima vez que ejecute `/apply-implementation <nombre>` el proceso de escucha se levantará automáticamente en segundo plano, y que desde Telegram podrá usar `/status`, `/pause` y `/stop`.
+  - Indícale que la próxima vez que ejecute `/apply-implementation <nombre>` el proceso de escucha se levantará automáticamente en segundo plano, y que desde Telegram podrá usar `/help` (comandos y sugerencias), `/projects`, `/run`, `/take`, `/status`, `/pause` y `/stop` (y `/new` si activó la creación remota).
+  - Para recibir `/new` o `/run` sin una implementación en curso, el proceso de escucha debe estar activo:
+    `<script> daemon start --config fixes-config.yaml` (sin nombre; mientras algún proyecto tenga
+    `allow_remote_create: true` no se cierra al terminar las implementaciones, solo por `--idle-timeout`,
+    default 24 h; `--idle-timeout 0` lo deja indefinido).
+  - Recuérdale el canal de control: lo que se inicia desde Telegram se administra allí y lo que se inicia
+    en la compu, en la compu; se transfiere con `/take <proyecto> <nombre>` o
+    `/apply-implementation <nombre> control-local`.

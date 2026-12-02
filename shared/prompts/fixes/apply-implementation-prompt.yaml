@@ -7,7 +7,7 @@ inputs:
     required: false
   mode:
     type: string
-    description: "'continue' (default): aplica fixes hasta el límite de la sesión, terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo. 'notify': solo (re)genera y envía el correo de casos de uso de una implementación ya liberada. 'redeploy': solo para una implementación con release ya integrado y despliegue fallido (`ready_to_release` con `release.executed` fallido): diagnostica la falla, la corrige en una rama hotfix, pide confirmación y relanza el despliegue (paso 7.2)."
+    description: "'control-local': no aplica fixes; transfiere explícitamente el control de la implementación a esta sesión local (ver 'Canal de control') y termina. 'continue' (default): aplica fixes hasta el límite de la sesión, terminar o encontrar un bloqueo. 'one': aplica solo el siguiente fix. 'release': solo ejecuta el cierre si todo está completo. 'notify': solo (re)genera y envía el correo de casos de uso de una implementación ya liberada. 'redeploy': solo para una implementación con release ya integrado y despliegue fallido (`ready_to_release` con `release.executed` fallido): diagnostica la falla, la corrige en una rama hotfix, pide confirmación y relanza el despliegue (paso 7.2)."
     required: false
   max_fixes:
     type: integer
@@ -81,14 +81,55 @@ instructions: |
     siguiente sesión, donde costaría un subagente nuevo con su arranque completo. Su consumo real se
     registra igual en `workload.actual`.
 
+  ### Canal de control (`control: remote | local`)
+  - Cada implementación se administra por un solo canal, registrado en el manifiesto: `control`
+    (`remote` | `local`), `control_since` y `control_by`. "Si se inicia remoto, ahí se administra; si se
+    inicia aquí, se administra aquí".
+  - **Origen de esta sesión**: si la variable de entorno `WORKFLOW_AGENTS_CHANNEL` vale `telegram`
+    (compruébalo con `printenv WORKFLOW_AGENTS_CHANNEL`), la lanzó el daemon de Telegram (/new, /run,
+    botones, LIBERAR o redeploy): sesión **remota**. Sin ella, la sesión es **local** (comando escrito en
+    la computadora).
+  - **Canal efectivo de la implementación**: el campo `control` del manifiesto; si no existe (manifiestos
+    anteriores a 1.7.0), `remote` cuando la implementación tiene entrada activa en `projects.json` del
+    daemon y `local` en otro caso. Con `remote.enabled` puedes consultarlo con
+    `<script> session control <nombre> --output-path <base>` (JSON con `control`, `explicit`,
+    `in_daemon_registry` y sesiones vivas). Sin `remote.enabled`, siempre es `local`.
+  - **Al empezar (paso 1)**, combina origen y canal:
+    - Sesión remota + canal `remote` (o manifiesto sin `control` recién creado por /new): continúa; si el
+      manifiesto no tenía `control`, fíjalo en `remote` (`control_by: telegram`) en el primer commit.
+    - Sesión remota + canal `local`: no debería ocurrir (el daemon lo rechaza); notifica con
+      `notify --level warn` que la implementación se administra en la compu y termina sin tocar nada.
+    - Sesión local + canal `local` (o sin `control`): continúa en local; si no existía `control`, fíjalo en
+      `local` (`control_by: local:<usuario git>`).
+    - Sesión local + canal `remote`: **no la tomes en silencio**. Avisa en el chat que la implementación se
+      administra desde Telegram (muestra `control_since`/`control_by` y si hay una sesión remota viva según
+      `session control`) y pregunta: "¿Transferir el control a esta sesión local?". Si hay una sesión remota
+      viva, recomienda esperar. Si responde que no, termina sin tocar nada. Si responde que sí, ejecuta
+      `<script> session control <nombre> --set local --reason "transferencia desde la compu"` (o edita el
+      manifiesto: `control: local`, `control_since`, `control_by`, entrada en `decisions` y evento
+      `control_changed`) y continúa en local; el cambio viaja en el siguiente commit del manifiesto.
+  - **`mode: control-local`**: transferencia explícita sin aplicar fixes: hace lo mismo que la respuesta
+    "sí" anterior, haz commit solo del manifiesto (`chore(impl): control local de <nombre>`) y termina.
+    La transferencia inversa se hace desde Telegram con `/take <proyecto> <nombre>` (solo si no hay una
+    sesión local viva).
+  - **Con `control: local`** todo se pregunta y se informa en este chat: no uses `telegram-bridge ask`,
+    `notify` (tampoco avisos informativos: regla simple, sin mensajes a Telegram), botones, ni
+    `daemon start <nombre>` (no se registra en el daemon para relanzar). Si `remote.enabled` es true,
+    marca la sesión local al empezar con `<script> session start <nombre> --output-path <base>` (renuévalo
+    en cada commit de fix; así `/take` no te quita la implementación a media sesión) y retírala al
+    terminar, en cualquier salida, con `<script> session stop <nombre>`.
+  - **Con `control: remote`** aplica la sección siguiente; en el resto del prompt, "remoto activo"
+    significa `remote.enabled: true` **y** `control: remote`.
+
   ### Comunicación remota (Telegram, opcional)
-  - Activa solo cuando `fixes-config.yaml` → `implementations.remote.enabled` es `true` (se configura con
-    `/config-telegram`). Si es `false` o no existe, todo el flujo funciona igual en local sin scripts remotos.
+  - Activa solo cuando hay "remoto activo": `fixes-config.yaml` → `implementations.remote.enabled` es
+    `true` (se configura con `/config-telegram`) **y** la implementación tiene `control: remote` (sección
+    anterior). Si no, todo el flujo funciona en local sin scripts remotos.
   - Script: `implementations.remote.script` (default `.ia/shared/fixes/scripts/telegram-bridge`), usando
     `--env-file <env_file>` y `--env-prefix <env_prefix>` (default `TELEGRAM_`), más `--include-github-url`
     si `include_github_url` es `true`. Nunca incluyas secretos, `.env` ni logs completos en los mensajes.
   - **Auto-inicio del proceso de escucha (sin activación manual, multi-proyecto)**: al resolver la
-    implementación en el paso 1, si `implementations.remote.auto_start_daemon` no es `false` (default
+    implementación en el paso 1, con remoto activo y si `implementations.remote.auto_start_daemon` no es `false` (default
     `true`), ejecuta de inmediato:
     `<script> daemon start <nombre> --config fixes-config.yaml --output-path <base>`
     Es idempotente y **compartido por token de bot** (`~/.workflow-agents/telegram-daemons/<hash>/`): si
@@ -96,6 +137,20 @@ instructions: |
     (cero conflictos `HTTP 409`), cada aviso lleva prefijo `[<proyecto> · <implementación>]`, las
     respuestas con botón o Reply van al proyecto exacto, `/status` muestra todas las implementaciones
     activas, y el proceso se detiene solo cuando todas terminan (`released` o `canceled`) o con `/stop`.
+    Desde 1.7.1 el daemon nunca borra un `daemon.pid` ajeno, adopta un daemon vivo sin registro en vez de
+    arrancar otro y, ante `HTTP 409` persistente, elimina duplicados locales del mismo bot o avisa por
+    Telegram que otro equipo lo usa. Si `daemon start` o `daemon status` reportan más de un proceso o el
+    log del daemon muestra `HTTP 409` seguidos, avísalo con `notify --level error` (no lo ignores).
+  - **Nunca te quedes callado (sesiones desatendidas)**: con remoto activo nadie mira la terminal, así que
+    toda detención de la sesión (bloqueo, árbol sucio, error de herramienta, fallo de validación, falta de
+    permisos, límite) se avisa por Telegram antes de terminar: `notify --level error` si no hay nada que
+    decidir, o `ask` con opciones (siempre con `pause`) si lo hay. Una sesión que termina sin avisar la
+    detecta el daemon y la reporta como "Sesión interrumpida" con botones para guardar lo hecho en un
+    stash y relanzar; no dependas de eso.
+  - **Sesiones con `claude -p` (no interactivas)**: el CLI corta los subagentes en segundo plano 10 min
+    después del último turno si no hay `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` (un fix L queda a medias y
+    la sesión muere sin avisar). El daemon la pone en las sesiones que lanza; si lanzas una a mano, inclúyela.
+    Mientras un subagente trabaja, no cierres el turno con un mensaje final: espera su notificación.
   - **Decisiones que detienen un fix** (`necesita_decision`, paso manual `before_fix`, archivos ajenos en
     `git status` cuando `decision` está en `notify_on`):
     1. Si el manifiesto trae un `pending_decision` con `status: resolved` para el fix actual (resuelto por
@@ -160,9 +215,16 @@ instructions: |
     `subagent_model` y `subagent_model_by_size` (opcionales), `manifest_log_max_events` (opcional),
     `subagent_batch_points` (default 4), `subagent_batch_max_fixes` (default 3) y
     `remote.max_redeploy_attempts` (default 2).
-  - Si `implementations.remote.enabled` es `true` y `auto_start_daemon` no es `false`, asegura el proceso
-    de escucha en segundo plano ejecutando
-    `<script> daemon start <nombre> --config fixes-config.yaml --output-path <base>`.
+  - Resuelve el canal de control (sección "Canal de control"): con `mode: control-local` haz la
+    transferencia y termina; con sesión local sobre `control: remote`, pregunta antes de seguir.
+  - Con remoto activo y `auto_start_daemon` distinto de `false`, asegura el proceso de escucha en segundo
+    plano ejecutando `<script> daemon start <nombre> --config fixes-config.yaml --output-path <base>`.
+    Con `control: local` y `remote.enabled`, ejecuta en su lugar `<script> session start <nombre> --output-path <base>`.
+  - Si `pending_decision` tiene `stage: planning` (decisión pendiente de un /generate-implementation
+    remoto) y ya está `resolved`, completa primero el plan con esa decisión (genera vía `generate-fix` los
+    fixes que faltaban, actualiza el manifiesto y `context-pack.md`, commit
+    `chore(impl): completa plan de <nombre>`) antes de aplicar fixes; si sigue `waiting`, recuérdala (en
+    remoto vía `telegram-bridge ask`) y detente.
   - Inicia los contadores de la sesión: `aplicados_en_sesion = 0`, `puntos_en_sesion = 0`.
 
   ### 1.1 Paquete de contexto de la implementación
@@ -181,7 +243,17 @@ instructions: |
 
   ### 2. Preparar la rama de trabajo
   - Verifica `git status --porcelain`. Si hay cambios sin commit, muéstralos y detente: el desarrollador
-    decide si los commitea, los guarda (stash) o los descarta. No lo hagas por tu cuenta.
+    decide si los commitea, los guarda (stash) o los descarta. No lo hagas por tu cuenta. Excepciones:
+    - **Sesión anterior interrumpida** (cualquier canal): si todos los archivos con cambios (y los nuevos sin
+      versionar) están en `affected_paths` del siguiente fix pendiente según el paso 4, o son su YAML,
+      `00-indice.md`, `ejecuciones.md` o el manifiesto, y el fix sigue `pending` sin commit, es trabajo a
+      medias de una sesión cortada. Guárdalo con
+      `git stash push -u -m "<hash> a medias (sesión interrumpida, <fecha>)"` (reversible, nunca lo
+      descartes), registra el evento `interrupted_session_recovered` con el nombre del stash y continúa:
+      el fix se rehace completo. Con remoto activo, avísalo con `notify --level info`.
+    - **Cambios ajenos con remoto activo**: no te detengas en silencio. Pregunta con `ask` (opciones
+      `stash:Guardar en stash y continuar` y `pause:Pausar aquí`), listando los archivos. Con `stash`,
+      guárdalos como arriba y continúa; con `pause` o timeout, guarda `pending_decision` y detente.
   - `git fetch origin` (si hay remoto).
   - Si la rama `git.branch` no existe ni local ni remota (primer arranque):
     1. `git checkout <base_branch>` y `git pull --ff-only` (si hay remoto).
@@ -222,8 +294,8 @@ instructions: |
   - Antes de aplicar el candidato, comprueba el "Límite por sesión". Si no cabe, termina como indica el
     paso 6 (mensaje de límite alcanzado).
   - Si el candidato tiene un paso manual con `before_fix` igual a su hash y `status: pending`:
-    muestra la descripción del paso y pregunta al desarrollador si ya está hecho (si `remote.enabled` es
-    true y `decision` está en `notify_on`, consúltalo vía `telegram-bridge ask` con opciones
+    muestra la descripción del paso y pregunta al desarrollador si ya está hecho (con remoto activo
+    y `decision` en `notify_on`, consúltalo vía `telegram-bridge ask` con opciones
     `done:Ya está hecho` y `pause:Aún no, pausar`).
     - Sí: márcalo `done` con `done_at` y notas, evento `manual_step_done`, y continúa.
     - No (o timeout remoto): estado `blocked`, guarda `pending_decision` si aplica, haz commit del
@@ -278,7 +350,7 @@ instructions: |
     análisis de vulnerabilidades, bitácora, evaluación de documentación funcional).
   - Si apply-fix no termina con éxito (validaciones fallidas, necesita salir de su alcance, el
     desarrollador lo detiene): marca el fix `failed` con la causa en `notes`, evento `fix_failed`,
-    estado `blocked`. Si `implementations.remote.enabled` es true y `blocked` está en `notify_on`,
+    estado `blocked`. Con remoto activo y `blocked` en `notify_on`,
     notifica el bloqueo con `telegram-bridge notify --level error`. No hagas commit del código a medias;
     deja los cambios en el árbol para que el desarrollador los revise. Haz commit solo del manifiesto si
     el árbol lo permite sin incluir código (si no, no hagas commit). Detente.
@@ -349,7 +421,7 @@ instructions: |
   - Reporta el avance: "<implemented>/<total> fixes · sesión: <aplicados_en_sesion> fixes,
     <puntos_en_sesion>/<presupuesto> pts · siguiente: <hash> — <título> (<talla>, <puntos> pts)".
   - Si se alcanzó el tope duro, o el siguiente candidato ya no cabe en el presupuesto, y aún quedan
-    fixes: si `implementations.remote.enabled` es true y `budget` está en `notify_on`, envía el aviso de
+    fixes: con remoto activo y `budget` en `notify_on`, envía el aviso de
     presupuesto agotado con `telegram-bridge notify --level budget` (incluyendo avance, puntos consumidos,
     sesiones restantes estimadas y siguiente fix) y registra `budget_notified`; luego termina con el
     mensaje "Avance <implemented>/<total>. Límite de la sesión alcanzado
@@ -382,8 +454,8 @@ instructions: |
   - Presenta el resumen del release: fixes incluidos, commits, ramas a integrar
     (`<git.branch>` → `<base_branch>` → `<production_branch>`), despliegues o pipeline, pasos manuales
     de cierre y, si `implementations.release.notify.enabled` es true, a quién se enviará el correo de
-    casos de uso al terminar (paso 7.1). Si `implementations.remote.enabled` es true y `ready_to_release`
-    está en `notify_on`, envía el aviso con `telegram-bridge notify --level release`. Pide confirmación
+    casos de uso al terminar (paso 7.1). Con remoto activo y `ready_to_release`
+    en `notify_on`, envía el aviso con `telegram-bridge notify --level release`. Pide confirmación
     explícita ("Sí, liberar a producción"); esa confirmación cubre también el envío del correo. Sin
     confirmación, termina dejando `ready_to_release`.
   - Con confirmación:
@@ -400,8 +472,8 @@ instructions: |
     4. Si todo terminó bien: `status: released`, `git.released_at`, evento `released`. Si el
        despliegue falló: deja `status: ready_to_release`, registra en `release.executed` la entrada con
        `result: failed`, `run_id`/comando y `detail` (error filtrado), evento `blocked` con el error, y
-       repórtalo: el código ya está integrado, solo falta desplegar. Si `implementations.remote.enabled`
-       es true y `blocked` está en `notify_on`, envía el aviso de despliegue fallido con
+       repórtalo: el código ya está integrado, solo falta desplegar. Con remoto activo y `blocked`
+       en `notify_on`, envía el aviso de despliegue fallido con
        `telegram-bridge notify --level error --action redeploy` (sección "Comunicación remota") para que
        el desarrollador pueda pulsar `[🛠 Corregir y relanzar]` o `[⏸ Lo reviso en la compu]`. En local,
        indica la variante: `/apply-implementation <nombre> redeploy`.
@@ -496,7 +568,7 @@ instructions: |
     segura, aplica el criterio anterior. Commit `fix(deploy): <causa> en <nombre>` y
     `git push -u origin hotfix/<nombre>-deploy`. Evento `redeploy_fix_ready` (rama, commit, archivos).
   - **Confirmación explícita antes de integrar** (siempre; nunca integres sin ella):
-    - Remoto (`remote.enabled` true): `<script> ask --implementation <nombre> --title "Corrección de despliegue: <nombre>" --question "<causa>\n\nArchivos: <lista>\n\n<git diff --stat base...hotfix>\n\nValidación: <resultado>" --option "push:Sí, subir y relanzar" --option "pause:Pausar" --timeout <ask_timeout_sec>`.
+    - Remoto activo (`control: remote`): `<script> ask --implementation <nombre> --title "Corrección de despliegue: <nombre>" --question "<causa>\n\nArchivos: <lista>\n\n<git diff --stat base...hotfix>\n\nValidación: <resultado>" --option "push:Sí, subir y relanzar" --option "pause:Pausar" --timeout <ask_timeout_sec>`.
     - Local: muestra lo mismo y pide "Sí, subir y relanzar".
     - Sin respuesta, timeout o `pause`: deja la rama hotfix subida, registra en `release.executed` una
       entrada `{step: redeploy_fix, branch: hotfix/<nombre>-deploy, result: paused}`, evento
@@ -524,10 +596,15 @@ instructions: |
   - Responde siempre con la causa, la corrección, la rama hotfix, el resultado del despliegue y el
     intento usado (`<n>/<max>`).
 
+  - Con `control: local` todo el modo redeploy se conversa en este chat (sin botones ni `ask`); el daemon
+    rechaza el botón `[🛠 Corregir y relanzar]` de implementaciones locales.
+
   ### 8. Índice y respuesta
+  - Con `control: local` y `remote.enabled`, al terminar por cualquier motivo ejecuta
+    `<script> session stop <nombre>`.
   - Actualiza la fila de la implementación en `<base>/implementations/00-implementaciones.md`
     (estado, avance, fecha de liberación) en cada commit de manifiesto.
-  - Termina siempre con: estado, avance `<implemented>/<total>`, rama actual, siguiente acción
+  - Termina siempre con: canal de control (`remote`/`local`), estado, avance `<implemented>/<total>`, rama actual, siguiente acción
     (siguiente fix, paso manual pendiente, confirmación de release, corrección de despliegue con
     `/apply-implementation <nombre> redeploy` o "liberada") y, si aplica, el resultado
     del correo de casos de uso (enviado a quién, o por qué no).
