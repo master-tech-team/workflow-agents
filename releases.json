@@ -1,9 +1,21 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.7.2",
+  "latest": "1.8.0",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.8.0",
+      "date": "2026-12-02",
+      "title": "Administración completa desde Telegram y preguntas de la compu respondibles desde los dos lados",
+      "breaking": false,
+      "highlights": [
+        "Espejo local: una implementación con control local (iniciada en la compu) también envía sus preguntas y avisos a Telegram; se responde en el chat o en Telegram y gana la primera respuesta (ask --mirror-local, request resolve|cancel|status). Opción implementations.remote.local_mirror (default true).",
+        "El aviso de presupuesto agotado de una sesión de la compu trae [📲 Pasar a Telegram y continuar] (/take + /run) y [🖥 Sigo en la compu].",
+        "Nuevos comandos de Telegram: /info (detalle), /pending (reenvía preguntas abiertas), /answer (responde una decisión pendiente), /done (paso manual hecho), /kill (detiene la sesión remota), /local (devuelve el control a la compu), /release (→ LIBERAR), /redeploy y /cancel (→ CANCELAR <nombre>).",
+        "LIBERAR funciona aunque la implementación remota no estuviera registrada en la escucha y se rechaza si hay una sesión corriendo; las rutas de proyecto se comparan resolviendo enlaces simbólicos."
+      ]
+    },
     {
       "version": "1.7.2",
       "date": "2026-12-02",

@@ -511,7 +511,7 @@ async function main() {
     },
     'apply-implementation': {
       name: 'apply-implementation',
-      description: 'Comienza o continúa una implementación: crea o se cambia a su rama feature/<nombre>, aplica sus fixes en orden vía apply-fix con un commit por fix, se detiene en pasos manuales y al completar integra hacia la rama base y la de producción, sube y despliega previa confirmación. Modos: continue, one, release, notify, redeploy (corrige y relanza un despliegue fallido tras integrar) y control-local (trae a la compu una implementación administrada desde Telegram). Respeta el canal de control: lo iniciado en Telegram se administra allí y lo local, en local',
+      description: 'Comienza o continúa una implementación: crea o se cambia a su rama feature/<nombre>, aplica sus fixes en orden vía apply-fix con un commit por fix, se detiene en pasos manuales y al completar integra hacia la rama base y la de producción, sube y despliega previa confirmación. Modos: continue, one, release, notify, redeploy (corrige y relanza un despliegue fallido tras integrar) y control-local (trae a la compu una implementación administrada desde Telegram). Respeta el canal de control: lo iniciado en Telegram se administra allí y lo local, en local, con las preguntas de la compu también en Telegram (gana la primera respuesta)',
       promptFile: 'apply-implementation-prompt.yaml'
     },
     'show-implementations': {

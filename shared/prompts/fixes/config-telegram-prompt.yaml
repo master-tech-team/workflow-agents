@@ -28,6 +28,9 @@ instructions: |
     1. Probar la conexión actual (`setup --send-test` + `daemon status`).
     2. Reconfigurar los parámetros.
     3. Detener/reiniciar el proceso de escucha (`daemon stop` / `daemon start`).
+    4. Si a la sección `remote` le faltan claves de versiones recientes (`max_redeploy_attempts`,
+       `allow_remote_create`, `local_mirror`): completarlas preguntando solo esas y conservando el resto
+       (vuelve a pasar a `configure` los valores actuales, porque reescribe el bloque `remote` completo).
 
   ### 2. Solicitar los datos necesarios al desarrollador
   Haz preguntas claras y agrupadas (no bombardees con 10 turnos). Pide solo lo que falte:
@@ -58,6 +61,11 @@ instructions: |
        explícita, default `No` (`allow_remote_create: false`, fail-closed). Explica que con `Sí` el daemon
        lanza `/generate-implementation` en este proyecto (solo en la rama base, con el árbol limpio y una
        sesión a la vez) y que la descripción viaja en un archivo, nunca por shell. Requiere `agent_command`.
+     - **Preguntas de sesiones en la compu también por Telegram (espejo local)**: `Sí` (`local_mirror: true`).
+       Explica que con `Sí` una implementación con control local (iniciada en la compu) también envía sus
+       preguntas y avisos a Telegram, que se puede responder desde cualquiera de los dos lados (gana la
+       primera respuesta y los botones del otro lado se retiran) y que el aviso de presupuesto agotado
+       ofrece `[📲 Pasar a Telegram y continuar]`. Con `No`, una sesión local solo pregunta en el chat.
      - **Comando de planeación remota (`generate_command`)**: por defecto se deriva de `agent_command`
        reemplazando `/apply-implementation {name}` por
        `/generate-implementation {name} remote-request:{request_file}`; solo pídelo si su CLI necesita otro
@@ -84,6 +92,7 @@ instructions: |
       --prevent-sleep <true|false> \
       --allow-remote-release <true|false> \
       --allow-remote-create <true|false> \
+      --local-mirror <true|false> \
       [--generate-command '<plantilla>'] \
       --send-test
     ```
@@ -95,11 +104,12 @@ instructions: |
   ### 4. Confirmación final
   - Pregunta al desarrollador si le llegó el mensaje de prueba en Telegram.
   - Resume en 5 líneas qué quedó configurado (bot `@username`, `chat_id`, archivo `.env.telegram` protegido en `.gitignore`, `fixes-config.yaml` actualizado y auto-escucha activada).
-  - Indícale que la próxima vez que ejecute `/apply-implementation <nombre>` el proceso de escucha se levantará automáticamente en segundo plano, y que desde Telegram podrá usar `/help` (comandos y sugerencias), `/projects`, `/run`, `/take`, `/status`, `/pause` y `/stop` (y `/new` si activó la creación remota).
+  - Indícale que la próxima vez que ejecute `/apply-implementation <nombre>` el proceso de escucha se levantará automáticamente en segundo plano, y que desde Telegram podrá usar `/help` (comandos y sugerencias), `/projects`, `/status`, `/info` (detalle de una implementación), `/pending` (preguntas abiertas), `/answer` (responder una decisión), `/run`, `/done` (paso manual hecho), `/kill` (detener la sesión remota), `/take` y `/local` (pasar el control), `/release` (→ `LIBERAR <nombre>`), `/redeploy`, `/cancel` (→ `CANCELAR <nombre>`), `/pause`, `/resume` y `/stop` (y `/new` si activó la creación remota).
   - Para recibir `/new` o `/run` sin una implementación en curso, el proceso de escucha debe estar activo:
     `<script> daemon start --config fixes-config.yaml` (sin nombre; mientras algún proyecto tenga
     `allow_remote_create: true` no se cierra al terminar las implementaciones, solo por `--idle-timeout`,
     default 24 h; `--idle-timeout 0` lo deja indefinido).
   - Recuérdale el canal de control: lo que se inicia desde Telegram se administra allí y lo que se inicia
-    en la compu, en la compu; se transfiere con `/take <proyecto> <nombre>` o
-    `/apply-implementation <nombre> control-local`.
+    en la compu, en la compu; se transfiere con `/take <proyecto> <nombre>`, `/local <proyecto> <nombre>` o
+    `/apply-implementation <nombre> control-local`. Con espejo local activo, las preguntas de una sesión en
+    la compu llegan también a Telegram y se responden desde cualquiera de los dos lados.

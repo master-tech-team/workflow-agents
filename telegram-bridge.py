@@ -7,10 +7,13 @@ Permite:
   - notify : enviar avisos (presupuesto agotado, bloqueos, listo para release).
              Con --action redeploy (despliegue fallido) el daemon adjunta
              [🛠 Corregir y relanzar] / [⏸ Lo reviso en la compu].
-  - ask    : solicitar una decisión con botones interactivos o texto libre.
+  - ask    : solicitar una decisión con botones interactivos o texto libre. Con --mirror-local
+             (sesiones de la compu) también se responde en el chat local: gana la primera.
+  - request: status|resolve|cancel de una pregunta desde la compu (preguntas espejo).
   - daemon : escucha compartida por token. Comandos: /help (con sugerencias), /projects,
-             /new <proyecto> <nombre> <descripción> (planifica vía /generate-implementation),
-             /run <proyecto> <nombre>, /take <proyecto> <nombre>, /status, /pause, /resume, /stop.
+             /status, /info, /pending, /answer, /new <proyecto> <nombre> <descripción>
+             (planifica vía /generate-implementation), /run, /done, /kill, /take, /local,
+             /release (→ LIBERAR), /redeploy, /cancel (→ CANCELAR), /pause, /resume, /stop.
   - session: marcadores de sesión local y canal de control (`control: remote|local`).
   - watch  : orquestador local que ejecuta sesiones CLI de /apply-implementation,
              responde decisiones sin timeouts cortos y permite aprobar nuevas
@@ -30,7 +33,12 @@ Seguridad:
     longitud, rama base y árbol limpio, exigen allow_remote_create (fail-closed) para /new,
     lanzan el agente sin shell (la descripción viaja en un archivo 0600 del runtime dir) y
     permiten una sola sesión por árbol de trabajo. Las implementaciones con control local
-    no se lanzan ni liberan desde Telegram (transferencia explícita con /take).
+    no se lanzan ni liberan desde Telegram (transferencia explícita con /take), pero sus
+    preguntas sí llegan y se responden desde cualquiera de los dos lados.
+  - /cancel exige el texto exacto "CANCELAR <nombre>" en 5 min; /kill solo detiene sesiones
+    lanzadas por el daemon (nunca una sesión de la compu); /done, /answer (sin pregunta
+    abierta), /local y /cancel no editan el manifiesto si hay una sesión viva de esa
+    implementación, y hacen commit solo del manifiesto.
 """
 import argparse
 import getpass
@@ -436,20 +444,27 @@ def build_inline_keyboard(req_id, options, url=None, url_label="Ver en GitHub"):
 
 
 def poll_for_response(client, allowed_chat_ids, target_chat_id, req_id, options_map,
-                      timeout_sec, on_status_cmd=None, expect_exact_text=None):
-    """Espera una respuesta (botón con req_id o texto libre) solo de chats autorizados."""
+                      timeout_sec, on_status_cmd=None, expect_exact_text=None, cancel_check=None):
+    """Espera una respuesta (botón con req_id o texto libre) solo de chats autorizados.
+    `cancel_check()` (opcional) devuelve un resultado si la pregunta se resolvió por otro lado
+    (p. ej. respondida en el chat de la compu); se consulta entre sondeos cortos."""
     allowed_set = {str(c) for c in allowed_chat_ids}
     deadline = None if timeout_sec <= 0 else (time.monotonic() + timeout_sec)
     offset = client.get_offset()
+    max_poll = 5 if cancel_check else 25
 
     while True:
+        if cancel_check:
+            external = cancel_check()
+            if external:
+                return external
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return {"status": "timeout"}
-            poll_timeout = min(25, max(1, int(remaining)))
+            poll_timeout = min(max_poll, max(1, int(remaining)))
         else:
-            poll_timeout = 25
+            poll_timeout = max_poll
 
         try:
             updates = client.call(
@@ -663,7 +678,7 @@ def cmd_notify(args):
             "level": "budget",
             "title": tagged_title,
             "question": args.body,
-            "footer": args.footer or "El proceso sigue escuchando en segundo plano.",
+            "footer": args.footer,
             "url": url,
             "url_label": args.url_label,
             "project_key": make_project_key(project_dir, args.implementation),
@@ -750,6 +765,18 @@ def cmd_notify(args):
     print(json.dumps({"status": "sent", "messages": sent, "sent_at": now_iso()}, ensure_ascii=False))
 
 
+def _local_resolution_result(runtime_dir, req_id):
+    """Resultado si la pregunta se resolvió o retiró desde la compu (`request resolve|cancel`)."""
+    path = Path(runtime_dir) / RESOLVED_DIR / f"{req_id}.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data.get("result") or None
+
+
 def cmd_ask(args):
     token, chat_ids = parse_credentials(args, require_chat_id=True)
     runtime_dir = resolve_runtime_dir(token, args.runtime_dir)
@@ -759,7 +786,10 @@ def cmd_ask(args):
     tagged_title = format_project_title(args.title, project_name, args.implementation)
     options = parse_option_specs(args.option)
     options_map = dict(options)
-    req_id = secrets.token_hex(4)
+    if args.req_id and not REQ_ID_RE.match(args.req_id):
+        sys.exit("[ERROR] --req-id debe tener 4 a 16 caracteres alfanuméricos.")
+    req_id = args.req_id or secrets.token_hex(4)
+    mirror = bool(getattr(args, "mirror_local", False))
     url = args.url or (detect_github_branch_url() if args.include_github_url else None)
 
     footer = args.footer or (
@@ -767,6 +797,8 @@ def cmd_ask(args):
         if options else
         "Haz Reply con texto libre a este mensaje (o /pause para detener)."
     )
+    if mirror:
+        footer = f"{footer}\n{MIRROR_FOOTER}"
     text = format_message(args.level, tagged_title, args.question, footer=footer)
     markup = build_inline_keyboard(req_id, options, url=url, url_label=args.url_label)
     if not getattr(args, "dry_run", False):
@@ -780,10 +812,15 @@ def cmd_ask(args):
             "title": tagged_title,
             "runtime_dir": str(runtime_dir),
             "options": options,
+            "mirror_local": mirror,
             "url": url,
             "html_preview": text,
         }, ensure_ascii=False, indent=2))
         return
+
+    # El req_id va a stderr de inmediato: una sesión local que corre `ask` en segundo plano lo
+    # necesita para `request resolve` si la respuesta llega primero por el chat de la compu.
+    print(f"[ASK] req_id={req_id}", file=sys.stderr, flush=True)
 
     # Si hay un daemon compartido escuchando para este bot, delegamos vía IPC (cero HTTP 409)
     if is_daemon_running(runtime_dir):
@@ -809,6 +846,7 @@ def cmd_ask(args):
             "output_path": args.output_path,
             "implementation": args.implementation or "",
             "fix_hash": args.fix_hash or "",
+            "channel": LOCAL_CHANNEL if mirror else "telegram",
             "created_at": now_iso(),
         })
 
@@ -847,19 +885,81 @@ def cmd_ask(args):
         req_id=req_id,
         options_map=options_map,
         timeout_sec=args.timeout,
+        cancel_check=lambda: _local_resolution_result(runtime_dir, req_id),
     )
 
+    if result.get("channel") == LOCAL_CHANNEL:
+        (runtime_dir / RESOLVED_DIR / f"{req_id}.json").unlink(missing_ok=True)
+        note = ("❎ <i>Pregunta retirada desde la compu.</i>" if result.get("status") == "canceled" else
+                f"🖥 <b>Respondida en la compu:</b> {html.escape(str(result.get('text') or ''))}")
+        client.edit_message_text(target_chat, msg_id, text + "\n\n" + note, reply_markup={"inline_keyboard": []})
+        print(json.dumps(result, ensure_ascii=False))
+        return
+
     if result["status"] == "answered":
+        write_answer_record(runtime_dir, req_id, dict(result, channel="telegram"))
         chosen = result.get("text") or result.get("label") or result.get("choice")
         updated = text + f"\n\n✅ <b>Decisión registrada:</b> {html.escape(str(chosen))}"
         client.edit_message_text(target_chat, msg_id, updated, reply_markup={"inline_keyboard": []})
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(dict(result, channel="telegram", req_id=req_id), ensure_ascii=False))
         return
 
     updated = text + "\n\n⏱️ <i>Tiempo de espera agotado. La implementación quedó pausada.</i>"
     client.edit_message_text(target_chat, msg_id, updated, reply_markup={"inline_keyboard": []})
     print(json.dumps(result, ensure_ascii=False))
     sys.exit(2)
+
+
+def cmd_request(args):
+    """Estado y resolución de una pregunta abierta desde la compu (preguntas espejo).
+
+    status : imprime `answered` (con la respuesta y su canal), `waiting` o `unknown`.
+    resolve: la respuesta llegó por el chat de la compu: retira los botones en Telegram y
+             libera al `ask` que espera. Si Telegram ya había respondido, devuelve
+             `already_answered` con esa respuesta (gana la primera).
+    cancel : retira la pregunta (la sesión local termina sin respuesta).
+    """
+    _load_env_from_config(args)
+    token, _ = parse_credentials(args, require_chat_id=False)
+    runtime_dir = resolve_runtime_dir(token, args.runtime_dir)
+    req_id = args.req_id
+    if not REQ_ID_RE.match(req_id or ""):
+        sys.exit("[ERROR] req_id inválido.")
+    prior = read_answer_record(runtime_dir, req_id)
+    if args.request_action == "status":
+        if prior:
+            print(json.dumps(dict(prior, status="answered"), ensure_ascii=False))
+        elif _local_resolution_result(runtime_dir, req_id):
+            print(json.dumps(dict(_local_resolution_result(runtime_dir, req_id), req_id=req_id), ensure_ascii=False))
+        else:
+            pending = (runtime_dir / "requests" / f"{req_id}.json").exists()
+            print(json.dumps({"status": "waiting" if (pending or is_daemon_running(runtime_dir)) else "unknown",
+                              "req_id": req_id}, ensure_ascii=False))
+        return
+    if prior and prior.get("channel") != LOCAL_CHANNEL:
+        print(json.dumps(dict(prior, status="already_answered"), ensure_ascii=False))
+        return
+    if args.request_action == "resolve":
+        answer = (args.answer or "").strip()
+        if not answer:
+            sys.exit("[ERROR] Falta --answer con la respuesta dada en la compu.")
+        by = args.by or f"local:{getpass.getuser()}"
+        result = {"status": "answered", "mode": "local", "channel": LOCAL_CHANNEL,
+                  "choice": args.choice or "custom", "label": answer[:MAX_ANSWER_LEN],
+                  "text": answer[:MAX_ANSWER_LEN], "answered_by": by, "answered_at": now_iso()}
+    else:
+        result = {"status": "canceled", "mode": "local", "channel": LOCAL_CHANNEL, "choice": "cancel",
+                  "text": args.answer or "", "answered_by": args.by or f"local:{getpass.getuser()}",
+                  "answered_at": now_iso()}
+    write_answer_record(runtime_dir, req_id, result)
+    # Para el daemon (retira botones) o para un `ask` sin daemon que sondea Telegram directamente.
+    _atomic_write_json(runtime_dir / RESOLVED_DIR / f"{req_id}.json", {"req_id": req_id, "result": result})
+    # Para el `ask` que espera vía daemon: termina con esta respuesta.
+    rep_dir = runtime_dir / "replies"
+    rep_dir.mkdir(parents=True, exist_ok=True)
+    if not (runtime_dir / "timed_out" / f"{req_id}.flag").exists():
+        _atomic_write_json(rep_dir / f"{req_id}.json", dict(result, req_id=req_id))
+    print(json.dumps(dict(result, req_id=req_id), ensure_ascii=False))
 
 
 # ── Helpers YAML sin dependencia obligatoria para `watch` ───────────────────
@@ -1713,13 +1813,55 @@ CONFLICT_ACT_AFTER_SEC = 90
 CONFLICT_ALERT_EVERY_SEC = 3600
 QUIET_END_STATUSES = ("released", "canceled")
 
+# ── Administración completa desde Telegram y preguntas espejo de sesiones locales (1.8.0) ──
+# - Preguntas espejo: una sesión LOCAL (control: local) también envía sus preguntas a Telegram
+#   (`ask --mirror-local`). Gana la primera respuesta: botón/Reply en Telegram o respuesta en el
+#   chat de la compu (`request resolve <req_id>`), que retira los botones del mensaje.
+# - Comandos de administración: /info, /pending, /answer, /done, /kill, /local, /release,
+#   /redeploy y /cancel (con confirmación textual CANCELAR <nombre>).
+LOCAL_CHANNEL = "local"
+RESOLVED_DIR = "resolved"
+ANSWERED_DIR = "answered"
+ANSWER_RECORD_MAX_AGE_SEC = 2 * 86400
+REQ_ID_RE = re.compile(r"^[A-Za-z0-9]{4,16}$")
+MANUAL_STEP_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+MAX_ANSWER_LEN = 1500
+LOCAL_BUDGET_OPTIONS = [
+    ("take_run", "📲 Pasar a Telegram y continuar"),
+    ("local", "🖥 Sigo en la compu"),
+]
+ADMIN_USAGE = {
+    "new": "/new <proyecto> <nombre-corto> <descripción…>",
+    "run": "/run <proyecto> <nombre>",
+    "take": "/take <proyecto> <nombre>",
+    "info": "/info <proyecto> <nombre>",
+    "answer": "/answer <proyecto> <nombre> <respuesta…>",
+    "done": "/done <proyecto> <nombre> <id-del-paso> [notas]",
+    "kill": "/kill <proyecto> <nombre>",
+    "local": "/local <proyecto> <nombre>",
+    "release": "/release <proyecto> <nombre>",
+    "redeploy": "/redeploy <proyecto> <nombre>",
+    "cancel": "/cancel <proyecto> <nombre>",
+}
+MIRROR_FOOTER = ("Pregunta de una sesión en la compu: responde aquí (botón o Reply) o en el chat "
+                 "de la compu; gana la primera respuesta.")
+
 BOT_COMMANDS = [
     ("help", "Comandos y sugerencias de próximas ejecuciones"),
     ("projects", "Proyectos conocidos y sus implementaciones"),
     ("status", "Estado de las implementaciones activas"),
+    ("info", "<proyecto> <nombre> · detalle: fixes, pasos manuales, decisiones y log"),
+    ("pending", "Preguntas abiertas (las reenvía para responderlas)"),
+    ("answer", "<proyecto> <nombre> <respuesta> · responde la decisión pendiente"),
     ("new", "<proyecto> <nombre> <descripción> · planifica una implementación"),
     ("run", "<proyecto> <nombre> · inicia o continúa una implementación"),
+    ("done", "<proyecto> <nombre> <paso> [notas] · marca un paso manual hecho"),
+    ("kill", "<proyecto> <nombre> · detiene la sesión remota en curso"),
     ("take", "<proyecto> <nombre> · pasa el control a Telegram"),
+    ("local", "<proyecto> <nombre> · devuelve el control a la compu"),
+    ("release", "<proyecto> <nombre> · prepara el release (pide LIBERAR)"),
+    ("redeploy", "<proyecto> <nombre> · corrige y relanza un despliegue fallido"),
+    ("cancel", "<proyecto> <nombre> · cancela la implementación (pide CANCELAR)"),
     ("pause", "[proyecto] · pausa relanzamientos"),
     ("resume", "[proyecto] · retira la pausa"),
     ("stop", "Detiene el proceso de escucha"),
@@ -1910,6 +2052,121 @@ def set_manifest_control(manifest_path, control, by, reason=""):
     return True
 
 
+def _append_manifest_log(data, event, detail, at=None):
+    log = data.get("log")
+    if isinstance(log, list):
+        log.append({"at": at or now_iso(), "event": event, "detail": detail})
+
+
+def mark_manual_step_done(manifest_path, step_id, by, notes=""):
+    """Marca un paso manual `done` (requiere PyYAML). Devuelve (ok, mensaje)."""
+    p = Path(manifest_path)
+    if _pyyaml is None:
+        return False, "PyYAML no está instalado en la compu; márcalo con /apply-implementation en la compu."
+    data = _pyyaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    steps = data.get("manual_steps") if isinstance(data.get("manual_steps"), list) else []
+    step = next((s for s in steps if isinstance(s, dict) and str(s.get("id")) == step_id), None)
+    if not step:
+        ids = ", ".join(str(s.get("id")) for s in steps if isinstance(s, dict) and s.get("status") == "pending")
+        return False, f"No existe el paso manual '{step_id}'." + (f" Pendientes: {ids}" if ids else " No hay pasos manuales pendientes.")
+    if step.get("status") != "pending":
+        return False, f"El paso '{step_id}' ya está en estado {step.get('status')}."
+    at = now_iso()
+    step["status"] = "done"
+    step["done_at"] = at
+    step["notes"] = (notes or "").strip()[:500] or f"Confirmado desde Telegram por {by}"
+    pend = data.get("pending_decision")
+    if isinstance(pend, dict) and pend.get("status") == "waiting" and pend.get("type") == "manual_step":
+        pend["status"] = "resolved"
+        pend["answer"] = f"Paso manual {step_id} hecho"
+        pend["answered_at"] = at
+        pend["answered_by"] = by
+    decisions = data.get("decisions") if isinstance(data.get("decisions"), list) else []
+    decisions.append({"at": at, "by": by, "channel": "telegram", "fix_hash": step.get("before_fix"),
+                      "question": f"Paso manual {step_id}", "decision": "hecho"})
+    data["decisions"] = decisions
+    _append_manifest_log(data, "manual_step_done", f"{step_id} ({by}, Telegram)", at)
+    p.write_text(_pyyaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return True, f"Paso manual '{step_id}' marcado como hecho."
+
+
+def cancel_manifest(manifest_path, by, reason=""):
+    """Marca la implementación `canceled` (no toca ramas ni código). Devuelve (ok, mensaje)."""
+    p = Path(manifest_path)
+    at = now_iso()
+    if _pyyaml is not None:
+        data = _pyyaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        prev = data.get("status")
+        data["status"] = "canceled"
+        pend = data.get("pending_decision")
+        if isinstance(pend, dict) and pend.get("status") == "waiting":
+            data["pending_decision"] = None
+        decisions = data.get("decisions") if isinstance(data.get("decisions"), list) else []
+        decisions.append({"at": at, "by": by, "channel": "telegram", "fix_hash": None,
+                          "question": "Cancelar implementación", "decision": f"cancelada ({prev} → canceled)"})
+        data["decisions"] = decisions
+        _append_manifest_log(data, "implementation_canceled", f"{prev} → canceled ({by}){': ' + reason if reason else ''}", at)
+        p.write_text(_pyyaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        return True, prev
+    raw = p.read_text(encoding="utf-8")
+    m = re.search(r'(?m)^status:\s*"?([a-z_]+)"?', raw)
+    prev = m.group(1) if m else None
+    raw = re.sub(r'(?m)^status:.*$', 'status: "canceled"', raw, count=1)
+    raw = raw.rstrip("\n") + f"\n# implementation_canceled {at}: {prev} → canceled ({by})\n"
+    p.write_text(raw, encoding="utf-8")
+    return True, prev
+
+
+def commit_manifest_only(project_dir, manifest_path, subject, impl_name):
+    """Commit solo del manifiesto (git commit --only) para no dejar el árbol sucio."""
+    rel = os.path.relpath(manifest_path, project_dir)
+    return _git(project_dir, "commit", "--only", "-m", subject,
+                "-m", f"Implementation: {impl_name}", "--", rel, timeout=60) is not None
+
+
+def _answer_record_path(runtime_dir, req_id):
+    return Path(runtime_dir) / ANSWERED_DIR / f"{req_id}.json"
+
+
+def write_answer_record(runtime_dir, req_id, result):
+    """Copia persistente de la respuesta de una pregunta (la de `replies/` la consume `ask`).
+    Permite a `request resolve|status` saber si el otro lado ya respondió."""
+    try:
+        _atomic_write_json(_answer_record_path(runtime_dir, req_id), dict(result, req_id=req_id))
+    except Exception:
+        pass
+
+
+def read_answer_record(runtime_dir, req_id):
+    try:
+        return json.loads(_answer_record_path(runtime_dir, req_id).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def prune_answer_records(runtime_dir):
+    for sub in (ANSWERED_DIR, RESOLVED_DIR, "replies"):
+        d = Path(runtime_dir) / sub
+        if not d.exists():
+            continue
+        for f in d.glob("*.json"):
+            try:
+                if time.time() - f.stat().st_mtime > ANSWER_RECORD_MAX_AGE_SEC:
+                    f.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def same_dir(a, b):
+    """Compara carpetas resolviendo enlaces simbólicos (p. ej. /var → /private/var en macOS)."""
+    if not a or not b:
+        return False
+    try:
+        return os.path.realpath(a) == os.path.realpath(b)
+    except Exception:
+        return os.path.abspath(a) == os.path.abspath(b)
+
+
 def session_marker_path(runtime_dir, project_key):
     return Path(runtime_dir) / "sessions" / f"{_digest(project_key)}.json"
 
@@ -1977,7 +2234,7 @@ def active_sessions(runtime_dir, project_dir=None, project_key=None):
                         pass
                 f.unlink(missing_ok=True)
                 continue
-            if target_dir and os.path.abspath(pdir) != target_dir:
+            if target_dir and not same_dir(pdir, target_dir):
                 continue
             if project_key and key != project_key:
                 continue
@@ -2716,6 +2973,323 @@ def cmd_daemon_run(args):
             f"Siguiente paso: /run {pname} {impl_name}"
         )
 
+    # ── Administración completa desde Telegram (1.8.0) ──
+
+    pending_cancels = {}  # (project_dir, impl) -> {"info": info, "ts": monotonic, "who": who}
+    CANCEL_CONFIRM_SEC = 300
+    STATUS_ICONS = {"implemented": "✅", "pending": "⏳", "failed": "❌", "skipped": "⏭"}
+
+    def load_impl(info, impl_name):
+        """(manifest_path, manifest, key, error) de una implementación de un proyecto conocido."""
+        if not IMPL_SLUG_RE.match(impl_name or ""):
+            return None, None, None, "Nombre de implementación inválido."
+        mp = manifest_path_for(info["project_dir"], info.get("output_path"), impl_name)
+        if not mp.exists():
+            return None, None, None, f"No existe la implementación {impl_name} en {info['name']}. Usa /projects para ver las disponibles."
+        manifest = load_yaml_file(mp) or {}
+        if not isinstance(manifest, dict):
+            return None, None, None, "No se pudo leer el manifiesto."
+        return mp, manifest, make_project_key(info["project_dir"], impl_name), None
+
+    def impl_control(info, impl_name, manifest):
+        key = make_project_key(info["project_dir"], impl_name)
+        return effective_control(manifest, key in load_projects_registry(runtime_dir))
+
+    def impl_sessions(info, impl_name):
+        return [x for x in active_sessions(runtime_dir, project_dir=info["project_dir"])
+                if x.get("implementation") == impl_name]
+
+    def require_remote(info, impl_name, manifest, action):
+        if impl_control(info, impl_name, manifest) == "local":
+            return (f"La implementación está bajo control LOCAL: {action} se hace en la computadora.\n"
+                    f"Para administrarla desde aquí: /take {info['name']} {impl_name}")
+        return None
+
+    def register_impl(info, impl_name):
+        with _FileLock(runtime_dir / "daemon.lock"):
+            register_project_in_daemon(runtime_dir, info["project_dir"], impl_name, info["remote"],
+                                       info.get("config") or "fixes-config.yaml", info.get("output_path") or ".ia/results")
+        return get_project_entry(make_project_key(info["project_dir"], impl_name))
+
+    def info_implementation(info, impl_name):
+        mp, m, key, err = load_impl(info, impl_name)
+        if err:
+            return [format_message("warn", f"/info {impl_name}", err)]
+        pname = info["name"]
+        prog = m.get("progress") or {}
+        git_info = m.get("git") or {}
+        ctl = impl_control(info, impl_name, m)
+        head = [f"📋 <b>{esc(pname)} · {esc(impl_name)}</b> — {esc(m.get('title') or '')}",
+                f"Estado: <b>{esc(m.get('status'))}</b> · avance {esc(prog.get('implemented', '?'))}/{esc(prog.get('total', '?'))}",
+                f"Control: <b>{esc(ctl)}</b>" + (f" (desde {esc(m.get('control_since'))}, {esc(m.get('control_by'))})" if m.get("control_since") else ""),
+                f"Rama: <code>{esc(git_info.get('branch') or '?')}</code> (base {esc(git_info.get('base_branch') or '?')})"]
+        for sess in impl_sessions(info, impl_name):
+            head.append(f"⏳ Sesión en curso: {esc(describe_session(sess))}")
+        pend = m.get("pending_decision") if isinstance(m.get("pending_decision"), dict) else None
+        if pend and pend.get("status") == "waiting":
+            head.append(f"⏸ Decisión pendiente: <i>{esc(str(pend.get('question') or '')[:300])}</i>\n"
+                        f"Responde con <code>/answer {esc(pname)} {esc(impl_name)} &lt;respuesta&gt;</code>")
+        blocks = ["\n".join(head)]
+        fx_lines = []
+        for fx in (m.get("fixes") or [])[:30]:
+            if not isinstance(fx, dict):
+                continue
+            wl = fx.get("workload") or {}
+            fx_lines.append(f"{STATUS_ICONS.get(fx.get('status'), '•')} {esc(fx.get('order', ''))}. "
+                            f"<code>{esc(fx.get('hash', '?'))}</code> {esc(str(fx.get('title') or '')[:70])} "
+                            f"({esc(fx.get('scope') or '?')}, {esc(wl.get('size') or '?')})")
+        if fx_lines:
+            blocks.append("<b>Fixes</b>\n" + "\n".join(fx_lines))
+        steps = [st for st in (m.get("manual_steps") or []) if isinstance(st, dict) and st.get("id") and st.get("id") != "<slug>"]
+        if steps:
+            st_lines = []
+            for st in steps:
+                icon = {"done": "✅", "skipped": "⏭"}.get(st.get("status"), "✋")
+                st_lines.append(f"{icon} <code>{esc(st.get('id'))}</code> {esc(str(st.get('description') or '')[:120])}"
+                                + (f" (antes de {esc(st.get('before_fix'))})" if st.get("before_fix") else " (antes del release)"))
+            blocks.append("<b>Pasos manuales</b>\n" + "\n".join(st_lines)
+                          + f"\n<i>Marca uno hecho: /done {esc(pname)} {esc(impl_name)} &lt;paso&gt; [notas]</i>")
+        executed = ((m.get("release") or {}).get("executed") or [])
+        if executed and isinstance(executed[-1], dict):
+            last = executed[-1]
+            blocks.append(f"<b>Último release</b>: {esc(last.get('target') or last.get('step') or '')} → {esc(last.get('result') or '?')} "
+                          f"{esc(last.get('at') or '')}")
+        log = [e for e in (m.get("log") or []) if isinstance(e, dict)][-6:]
+        if log:
+            blocks.append("<b>Últimos eventos</b>\n" + "\n".join(
+                f"• {esc(e.get('at') or '')} {esc(e.get('event') or '')}: {esc(str(e.get('detail') or '')[:120])}" for e in log))
+        return chunk_html_blocks(blocks)
+
+    def list_pending(chat_id):
+        """Reenvía las preguntas abiertas (con sus botones) y lista las decisiones guardadas en manifiestos."""
+        with state_lock:
+            asks = [r for r in active_requests.values() if r.get("kind") == "ask"]
+        open_keys = {(os.path.realpath(r.get("project_dir") or ""), r.get("implementation")) for r in asks}
+        for r in asks:
+            opts = list((r.get("options_map") or {}).items())
+            src = "🖥 compu" if r.get("channel") == LOCAL_CHANNEL else "📲 Telegram"
+            sent = client.send_message(chat_id, r.get("html_text", "") + f"\n\n<i>Reenviada ({src}). Botón o Reply a este mensaje.</i>",
+                                       reply_markup=build_inline_keyboard(r["req_id"], opts))
+            with state_lock:
+                if r["req_id"] in active_requests and sent:
+                    active_requests[r["req_id"]]["msg_id"] = sent.get("message_id")
+        lines = []
+        for info in known_projects(force=True):
+            for name, m in list_project_implementations(info):
+                pend = m.get("pending_decision") if isinstance(m.get("pending_decision"), dict) else None
+                if pend and pend.get("status") == "waiting" and (os.path.realpath(info["project_dir"]), name) not in open_keys:
+                    lines.append(f"• <b>{esc(info['name'])} · {esc(name)}</b>: <i>{esc(str(pend.get('question') or '')[:200])}</i>\n"
+                                 f"  <code>/answer {esc(info['name'])} {esc(name)} &lt;respuesta&gt;</code>")
+        if lines:
+            client.send_message(chat_id, "⏸ <b>Decisiones guardadas en manifiestos (sin sesión esperando)</b>\n" + "\n".join(lines))
+        if not asks and not lines:
+            client.send_message(chat_id, format_message("info", "Sin preguntas pendientes", "No hay decisiones abiertas en los proyectos conocidos."))
+
+    def answer_implementation(info, impl_name, answer, who):
+        pname = info["name"]
+        title = format_project_title(f"Respuesta para {impl_name}", pname, impl_name)
+        answer = (answer or "").strip()
+        if not answer:
+            return "info", title, f"Uso: /answer {pname} {impl_name} <respuesta>"
+        if len(answer) > MAX_ANSWER_LEN:
+            return "warn", title, f"La respuesta excede {MAX_ANSWER_LEN} caracteres."
+        with state_lock:
+            asks = [r for r in active_requests.values() if r.get("kind") == "ask"
+                    and same_dir(r.get("project_dir"), info["project_dir"])
+                    and r.get("implementation") == impl_name]
+            if len(asks) == 1:
+                active_requests.pop(asks[0]["req_id"], None)
+        if len(asks) > 1:
+            return "warn", title, "Hay varias preguntas abiertas de esta implementación; responde con Reply al mensaje exacto (/pending las reenvía)."
+        if asks:
+            meta = asks[0]
+            matched = next((k for k in (meta.get("options_map") or {}) if k.lower() == answer.lower()), None)
+            complete_request(meta, {
+                "status": "answered", "mode": "command", "choice": matched or "custom",
+                "label": meta["options_map"].get(matched, answer) if matched else answer,
+                "text": meta["options_map"].get(matched, answer) if matched else answer,
+                "answered_by": who, "answered_at": now_iso(),
+            })
+            return "success", title, f"Respuesta enviada a la pregunta abierta: {answer[:200]}"
+        mp, m, key, err = load_impl(info, impl_name)
+        if err:
+            return "warn", title, err
+        pend = m.get("pending_decision") if isinstance(m.get("pending_decision"), dict) else None
+        if not pend or pend.get("status") != "waiting":
+            return "info", title, "No hay una decisión pendiente en esta implementación."
+        if impl_sessions(info, impl_name):
+            return "warn", title, "Hay una sesión en curso; espera su pregunta en Telegram (no se edita el manifiesto con una sesión viva)."
+        save_decision_to_manifest(mp, {"at": now_iso(), "by": f"telegram:{who}", "channel": "telegram",
+                                       "fix_hash": pend.get("fix_hash"), "question": pend.get("question") or "",
+                                       "decision": answer})
+        if impl_control(info, impl_name, m) == "local":
+            return "success", title, ("Decisión guardada en el manifiesto. La implementación está bajo control local: "
+                                      f"la aplicará la siguiente sesión en la compu, o /take {pname} {impl_name} para seguir aquí.")
+        level, _, body = run_implementation(info, impl_name, who, source="/answer")
+        return ("success" if level == "success" else level), title, f"Decisión guardada en el manifiesto.\n{body}"
+
+    def done_manual_step(info, impl_name, rest, who):
+        pname = info["name"]
+        title = format_project_title(f"Paso manual de {impl_name}", pname, impl_name)
+        step_id, _, notes = (rest or "").strip().partition(" ")
+        if not step_id or not MANUAL_STEP_ID_RE.match(step_id):
+            return "info", title, f"Uso: /done {pname} {impl_name} <id-del-paso> [notas]  (los ids salen en /info {pname} {impl_name})"
+        mp, m, key, err = load_impl(info, impl_name)
+        if err:
+            return "warn", title, err
+        if impl_sessions(info, impl_name):
+            return "warn", title, "Hay una sesión en curso: confirma el paso respondiendo su pregunta (botón o Reply)."
+        ok, msg = mark_manual_step_done(mp, step_id, f"telegram:{who}", notes)
+        if not ok:
+            return "warn", title, msg
+        committed = commit_manifest_only(info["project_dir"], mp, f"chore(impl): paso manual {step_id} hecho en {impl_name}", impl_name)
+        nxt = (f"Siguiente: /run {pname} {impl_name}" if impl_control(info, impl_name, m) == "remote"
+               else f"La implementación es local: sigue en la compu (/apply-implementation {impl_name}) o /take {pname} {impl_name}.")
+        return "success", title, msg + (" Commit del manifiesto hecho." if committed else " (sin commit; lo incluirá el agente).") + f"\n{nxt}"
+
+    def kill_session(info, impl_name, who):
+        pname = info["name"]
+        title = format_project_title(f"Detener sesión de {impl_name}", pname, impl_name)
+        sessions = impl_sessions(info, impl_name)
+        if not sessions:
+            return "info", title, "No hay ninguna sesión en curso de esta implementación."
+        remote = [x for x in sessions if x.get("channel") == "telegram" and _int_or(x.get("pid"), 0) > 0]
+        if not remote:
+            return "warn", title, "La sesión en curso es de la compu; solo se detiene allí."
+        stopped = []
+        for x in remote:
+            pid = _int_or(x.get("pid"), 0)
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except OSError:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    continue
+            stopped.append(pid)
+        print(f"[{now_iso()}] [DAEMON] /kill por {who}: {pname} · {impl_name} (pids {stopped})", flush=True)
+        if not stopped:
+            return "warn", title, "No se pudo detener el proceso (ya había terminado)."
+        key = make_project_key(info["project_dir"], impl_name)
+        if key in load_projects_registry(runtime_dir):
+            update_project_field(key, paused=True)
+        return "success", title, ("🛑 Sesión detenida y relanzamientos pausados. En unos segundos llegará el aviso "
+                                  "\"Sesión interrumpida\" con opciones para guardar lo hecho en un stash y relanzar.\n"
+                                  f"Para retomar: /resume {pname} y /run {pname} {impl_name}")
+
+    def local_implementation(info, impl_name, who):
+        pname = info["name"]
+        title = format_project_title(f"Control de {impl_name}", pname, impl_name)
+        mp, m, key, err = load_impl(info, impl_name)
+        if err:
+            return "warn", title, err
+        if m.get("status") not in ACTIVE_STATUSES:
+            return "warn", title, f"Estado {m.get('status')}: ya no hay nada que administrar."
+        if impl_control(info, impl_name, m) == "local":
+            return "info", title, f"Ya está bajo control local. En la compu: /apply-implementation {impl_name}"
+        if any(x.get("channel") == "telegram" for x in impl_sessions(info, impl_name)):
+            return "warn", title, f"Hay una sesión remota en curso. Espera a que termine o detenla con /kill {pname} {impl_name}."
+        set_manifest_control(mp, "local", f"telegram:{who}", "devuelta a la compu con /local")
+        committed = commit_manifest_only(info["project_dir"], mp, f"chore(impl): control local de {impl_name} (/local)", impl_name)
+        print(f"[{now_iso()}] [DAEMON] /local por {who}: {pname} · {impl_name} → local", flush=True)
+        return "success", title, ("🖥 Control devuelto a la compu (control: local"
+                                  + ("; commit del manifiesto hecho" if committed else "") + ").\n"
+                                  f"Continúa allí con /apply-implementation {impl_name}. Sus preguntas seguirán llegando aquí "
+                                  "y podrás responderlas desde cualquiera de los dos lados.")
+
+    def release_prompt(info, impl_name):
+        pname = info["name"]
+        title = format_project_title(f"Release de {impl_name}", pname, impl_name)
+        mp, m, key, err = load_impl(info, impl_name)
+        if err:
+            return "warn", title, err
+        if m.get("status") != "ready_to_release":
+            return "warn", title, f"Estado {m.get('status')}: solo se libera una implementación ready_to_release."
+        if deploy_failed_in_manifest(m):
+            return "warn", title, f"El último despliegue falló. Corrígelo con /redeploy {pname} {impl_name}."
+        err = require_remote(info, impl_name, m, "el release")
+        if err:
+            return "warn", title, err
+        if not info["remote"].get("allow_remote_release"):
+            return "warn", title, ("El release remoto está desactivado (allow_remote_release: false). "
+                                   f"Libéralo en la compu: /apply-implementation {impl_name} release")
+        if impl_sessions(info, impl_name):
+            return "info", title, "Hay una sesión en curso de esta implementación; espera a que termine."
+        register_impl(info, impl_name)
+        return "release", title, f"Para confirmar el release a producción escribe exactamente:\nLIBERAR {impl_name}"
+
+    def redeploy_command(info, impl_name, who, chat_id):
+        pname = info["name"]
+        title = format_project_title(f"Despliegue de {impl_name}", pname, impl_name)
+        mp, m, key, err = load_impl(info, impl_name)
+        if err:
+            return "warn", title, err
+        if m.get("status") != "ready_to_release" or (_pyyaml is not None and not deploy_failed_in_manifest(m)):
+            return "warn", title, "Solo aplica a una implementación integrada (ready_to_release) con el último despliegue fallido."
+        err = require_remote(info, impl_name, m, "la corrección del despliegue")
+        if err:
+            return "warn", title, err
+        if not info["remote"].get("allow_remote_release"):
+            return "warn", title, f"El release remoto está desactivado. Desde la compu: /apply-implementation {impl_name} redeploy"
+        entry = register_impl(info, impl_name)
+        html_text = format_message("error", title, "Corregir y relanzar el despliegue fallido (solicitado con /redeploy).")
+        sent = client.send_message(chat_id, html_text)
+        complete_request({"kind": REDEPLOY_ACTION, "req_id": secrets.token_hex(4), "project_key": key,
+                          "project_dir": info["project_dir"], "project_name": pname,
+                          "output_path": info.get("output_path") or ".ia/results", "implementation": impl_name,
+                          "msg_id": (sent or {}).get("message_id"), "html_text": html_text,
+                          "options_map": {"redeploy": "🛠 Corregir y relanzar"}, "created_at": time.monotonic()},
+                         {"status": "answered", "mode": "command", "choice": "redeploy", "label": "/redeploy",
+                          "text": "/redeploy", "answered_by": who, "answered_at": now_iso()})
+        return None, None, None
+
+    def cancel_prompt(info, impl_name, who):
+        pname = info["name"]
+        title = format_project_title(f"Cancelar {impl_name}", pname, impl_name)
+        mp, m, key, err = load_impl(info, impl_name)
+        if err:
+            return "warn", title, err
+        if m.get("status") not in ACTIVE_STATUSES:
+            return "warn", title, f"Estado {m.get('status')}: no se puede cancelar."
+        err = require_remote(info, impl_name, m, "la cancelación")
+        if err:
+            return "warn", title, err
+        if impl_sessions(info, impl_name):
+            return "warn", title, f"Hay una sesión en curso. Detenla antes con /kill {pname} {impl_name}."
+        pending_cancels[(info["project_dir"], impl_name)] = {"info": info, "ts": time.monotonic(), "who": who}
+        return "warn", title, ("Se marcará la implementación como canceled (no se borran ramas ni código; el commit "
+                               f"solo toca el manifiesto). Para confirmar escribe exactamente en los próximos 5 min:\nCANCELAR {impl_name}")
+
+    def cancel_confirmed(impl_name, who):
+        now = time.monotonic()
+        matches = [(k, v) for k, v in pending_cancels.items() if k[1] == impl_name and now - v["ts"] <= CANCEL_CONFIRM_SEC]
+        for k in [k for k, v in pending_cancels.items() if now - v["ts"] > CANCEL_CONFIRM_SEC]:
+            pending_cancels.pop(k, None)
+        if not matches:
+            return "warn", "CANCELAR no aplicado", f"Primero pide la cancelación con /cancel <proyecto> {impl_name} (vale 5 minutos)."
+        if len(matches) > 1:
+            return "warn", "CANCELAR no aplicado", "Hay varias cancelaciones pendientes con ese nombre; repite /cancel solo en el proyecto correcto."
+        k, v = matches[0]
+        pending_cancels.pop(k, None)
+        info = v["info"]
+        mp, m, key, err = load_impl(info, impl_name)
+        title = format_project_title(f"Cancelar {impl_name}", info["name"], impl_name)
+        if err:
+            return "warn", title, err
+        if impl_sessions(info, impl_name):
+            return "warn", title, "Arrancó una sesión mientras tanto; no se canceló."
+        ok, prev = cancel_manifest(mp, f"telegram:{who}", "cancelada desde Telegram")
+        committed = commit_manifest_only(info["project_dir"], mp, f"chore(impl): cancela {impl_name}", impl_name)
+        with state_lock:
+            stale = [r for r in active_requests.values() if r.get("project_key") == key]
+            for r in stale:
+                active_requests.pop(r["req_id"], None)
+        for r in stale:
+            drop_redeploy_request(r["req_id"])
+        print(f"[{now_iso()}] [DAEMON] CANCELAR por {who}: {info['name']} · {impl_name} ({prev} → canceled)", flush=True)
+        return "success", title, (f"🗑 Implementación cancelada ({prev} → canceled)"
+                                  + ("; commit del manifiesto hecho" if committed else "") + ". La rama y el código quedan intactos.")
+
     def format_projects():
         projects = known_projects(force=True)
         if not projects:
@@ -2743,21 +3317,30 @@ def cmd_daemon_run(args):
         ("/help [proyecto]", "esta ayuda con sugerencias de próximas ejecuciones"),
         ("/projects", "proyectos conocidos, implementaciones activas y su canal de control"),
         ("/status", "detalle de las implementaciones registradas en la escucha"),
+        ("/info &lt;proyecto&gt; &lt;nombre&gt;", "detalle: fixes, pasos manuales, decisión pendiente, sesión y últimos eventos"),
+        ("/pending", "reenvía las preguntas abiertas (de Telegram y de la compu) y lista decisiones guardadas"),
+        ("/answer &lt;proyecto&gt; &lt;nombre&gt; &lt;respuesta…&gt;", "responde la decisión pendiente (pregunta abierta o guardada en el manifiesto)"),
         ("/new &lt;proyecto&gt; &lt;nombre&gt; &lt;descripción…&gt;", "planifica una implementación nueva (requiere allow_remote_create, rama base y árbol limpio)"),
         ("/run &lt;proyecto&gt; &lt;nombre&gt;", "inicia o continúa una implementación planned/in_progress/blocked con control remoto"),
+        ("/done &lt;proyecto&gt; &lt;nombre&gt; &lt;paso&gt; [notas]", "marca un paso manual como hecho (commit solo del manifiesto)"),
+        ("/kill &lt;proyecto&gt; &lt;nombre&gt;", "detiene la sesión remota en curso y pausa relanzamientos"),
         ("/take &lt;proyecto&gt; &lt;nombre&gt;", "transfiere el control de una implementación local a Telegram"),
+        ("/local &lt;proyecto&gt; &lt;nombre&gt;", "devuelve el control a la compu (sus preguntas siguen llegando aquí)"),
+        ("/release &lt;proyecto&gt; &lt;nombre&gt;", "valida y prepara el release; se confirma con LIBERAR &lt;nombre&gt;"),
+        ("/redeploy &lt;proyecto&gt; &lt;nombre&gt;", "corrige y relanza un despliegue fallido (requiere allow_remote_release)"),
+        ("/cancel &lt;proyecto&gt; &lt;nombre&gt;", "cancela la implementación; se confirma con CANCELAR &lt;nombre&gt;"),
         ("/pause [proyecto]", "pausa los relanzamientos automáticos"),
         ("/resume [proyecto]", "retira la pausa"),
         ("/stop", "detiene el proceso de escucha"),
         ("LIBERAR &lt;nombre&gt;", "confirma el release a producción (texto exacto; requiere allow_remote_release)"),
-        ("Botones", "▶ siguiente sesión / ⏸ pausar (presupuesto), 🛠 corregir y relanzar (despliegue fallido), ▶ iniciar implementación (plan listo); Reply con texto libre responde decisiones"),
+        ("Botones", "▶ siguiente sesión / ⏸ pausar (presupuesto), 📲 pasar a Telegram (presupuesto de una sesión de la compu), 🛠 corregir y relanzar (despliegue fallido), ▶ iniciar implementación (plan listo); Reply con texto libre responde decisiones, también las de la compu"),
     ]
 
     def build_suggestions(flt=""):
         """[(prioridad, html, (info, impl) o None)] a partir del estado real de cada proyecto."""
         registry = load_projects_registry(runtime_dir)
         with state_lock:
-            waiting_asks = {(r.get("project_dir"), r.get("implementation")) for r in active_requests.values() if r.get("kind") == "ask"}
+            waiting_asks = {(os.path.realpath(r.get("project_dir") or ""), r.get("implementation")) for r in active_requests.values() if r.get("kind") == "ask"}
         out = []
         for info in known_projects(force=True):
             if flt and info["name"].lower() != flt.lower():
@@ -2773,14 +3356,18 @@ def cmd_daemon_run(args):
                 tag = f"<b>{esc(pname)} · {esc(name)}</b>"
                 pend = m.get("pending_decision") if isinstance(m.get("pending_decision"), dict) else None
                 if ctl == "local":
-                    out.append((5, f"🖥 {tag} ({esc(st)}): control local, se gestiona desde la computadora. Para traerla aquí: <code>/take {esc(pname)} {esc(name)}</code>", None))
+                    if pend and pend.get("status") == "waiting" and name not in busy_impls:
+                        q = str(pend.get("question") or "")[:160]
+                        out.append((0, f"⏸ {tag} (control local): decisión pendiente — <i>{esc(q)}</i>\n<code>/answer {esc(pname)} {esc(name)} respuesta</code>", None))
+                        continue
+                    out.append((5, f"🖥 {tag} ({esc(st)}): control local, se gestiona desde la computadora (sus preguntas llegan aquí). Para traerla: <code>/take {esc(pname)} {esc(name)}</code>", None))
                     continue
                 if name in busy_impls:
                     out.append((4, f"⏳ {tag}: sesión en curso; espera sus avisos.", None))
                     continue
                 if pend and pend.get("status") == "waiting":
                     q = str(pend.get("question") or "")[:160]
-                    where = "Responde el mensaje de la pregunta (botón o Reply)" if (info["project_dir"], name) in waiting_asks else f"Al resolverla: <code>/run {esc(pname)} {esc(name)}</code>"
+                    where = "Responde el mensaje de la pregunta (botón o Reply)" if (os.path.realpath(info["project_dir"]), name) in waiting_asks else f"<code>/answer {esc(pname)} {esc(name)} respuesta</code> (la guarda y relanza)"
                     out.append((0, f"⏸ {tag}: decisión pendiente — <i>{esc(q)}</i>\n{where}", None))
                     continue
                 if st == "ready_to_release":
@@ -2854,8 +3441,44 @@ def cmd_daemon_run(args):
                 blocks.append(f"• {pname} · {impl_n}{paused_tag}\n(Sin manifiesto todavía)")
         with state_lock:
             n_pending = sum(1 for r in active_requests.values() if r.get("kind") == "ask")
-        footer = f"Decisiones pendientes: {n_pending} · Comandos: /help, /projects, /run, /new, /take, /pause, /resume, /stop"
+        footer = f"Decisiones pendientes: {n_pending} (/pending) · Detalle: /info <proyecto> <nombre> · Comandos: /help"
         return format_message("info", f"Implementaciones activas ({len(projects)})", "\n\n".join(blocks), footer=footer)
+
+    resolved_dir = runtime_dir / RESOLVED_DIR
+
+    def process_local_resolutions():
+        """Preguntas respondidas o retiradas en la compu (`request resolve|cancel`): retira los
+        botones del mensaje en Telegram. Gana la primera respuesta."""
+        if not resolved_dir.exists():
+            return
+        for f in sorted(resolved_dir.glob("*.json")):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                f.unlink(missing_ok=True)
+                continue
+            rid = data.get("req_id") or f.stem
+            result = data.get("result") or {}
+            with state_lock:
+                meta = active_requests.pop(rid, None)
+            if not meta:
+                # Aún sin despachar (está en requests/) o ya respondida en Telegram.
+                if not (req_dir / f"{rid}.json").exists():
+                    f.unlink(missing_ok=True)
+                continue
+            f.unlink(missing_ok=True)
+            (timed_out_dir / f"{rid}.flag").unlink(missing_ok=True)
+            if result.get("status") == "canceled":
+                note = "❎ <i>Pregunta retirada desde la compu.</i>"
+            else:
+                note = f"🖥 <b>Respondida en la compu:</b> {html.escape(str(result.get('text') or '')[:300])}"
+            try:
+                client.edit_message_text(target_chat, meta.get("msg_id"), meta.get("html_text", "") + "\n\n" + note,
+                                         reply_markup={"inline_keyboard": []})
+            except Exception:
+                pass
+            print(f"[{now_iso()}] [DAEMON] Pregunta {rid} resuelta en la compu ({meta.get('project_name')} · {meta.get('implementation')})", flush=True)
+            last_activity[0] = time.monotonic()
 
     def dispatch_requests_loop():
         while not stop_event.is_set():
@@ -2875,9 +3498,16 @@ def cmd_daemon_run(args):
                     project_key = payload.get("project_key") or make_project_key(project_dir, impl_name)
                     entry = get_project_entry(project_key, project_dir, impl_name)
 
+                    payload_mp = manifest_path_for(project_dir, payload.get("output_path"), impl_name) if (project_dir and impl_name) else None
+                    payload_local = bool(payload_mp and payload_mp.exists()
+                                         and effective_control(load_yaml_file(payload_mp), bool(entry)) == "local")
+
                     if kind == "budget":
                         opts = []
-                        if entry and entry.get("agent_command"):
+                        if payload_local:
+                            # Sesión de la compu: se puede seguir aquí pasando el control a Telegram.
+                            opts = list(LOCAL_BUDGET_OPTIONS)
+                        elif entry and entry.get("agent_command"):
                             started = int(entry.get("sessions_started", 0))
                             max_s = int(entry.get("max_remote_sessions", 3))
                             if started < max_s:
@@ -2899,6 +3529,9 @@ def cmd_daemon_run(args):
                             title,
                             payload.get("question") or "",
                             footer=payload.get("footer") or (
+                                f"Sesión de la compu: continúa allí en un chat nuevo (/apply-implementation {impl_name}) "
+                                "o pásala a Telegram y continúa desde aquí."
+                                if payload_local else
                                 "Pulsa para lanzar una nueva sesión limpia o pausar."
                                 if opts else
                                 "Abre un chat nuevo y ejecuta /apply-implementation para continuar."
@@ -2930,9 +3563,12 @@ def cmd_daemon_run(args):
                         attempts = redeploy_attempts(entry, manifest)
                         max_att = _int_or((entry or {}).get("max_redeploy_attempts"), DEFAULT_MAX_REDEPLOY_ATTEMPTS)
                         local_cmd = f"/apply-implementation {impl_name} redeploy"
-                        can_launch = bool(entry and entry.get("agent_command"))
+                        can_launch = bool(entry and entry.get("agent_command")) and not payload_local
                         opts = redeploy_options(attempts, max_att) if can_launch else []
-                        if opts:
+                        if payload_local:
+                            footer = (f"Implementación bajo control local: corrige desde la compu ({local_cmd}) "
+                                      f"o pásala a Telegram con /take {project_name} {impl_name} y luego /redeploy {project_name} {impl_name}.")
+                        elif opts:
                             footer = (
                                 "🛠 Corregir y relanzar: un agente diagnostica la falla, la corrige en "
                                 f"hotfix/{impl_name}-deploy, valida y te pide confirmación aquí antes de subir "
@@ -3005,6 +3641,10 @@ def cmd_daemon_run(args):
                         continue
 
                     # kind == "ask"
+                    if read_answer_record(runtime_dir, req_id):
+                        # Respondida en la compu antes de llegar a Telegram: no se envía.
+                        (runtime_dir / RESOLVED_DIR / f"{req_id}.json").unlink(missing_ok=True)
+                        continue
                     raw_opts = payload.get("options") or []
                     opts = [(o["key"], o["label"]) for o in raw_opts if isinstance(o, dict)]
                     title = format_project_title(
@@ -3030,12 +3670,14 @@ def cmd_daemon_run(args):
                             "implementation": impl_name,
                             "fix_hash": payload.get("fix_hash") or "",
                             "question": payload.get("question") or "",
+                            "channel": payload.get("channel") or "telegram",
                             "msg_id": sent.get("message_id"),
                             "html_text": msg_html,
                             "options_map": dict(opts),
                             "created_at": time.monotonic(),
                         }
                     last_activity[0] = time.monotonic()
+                process_local_resolutions()
             except Exception as e:
                 print(f"[{now_iso()}] [WARN] Error despachando IPC: {e}", flush=True)
             time.sleep(0.3)
@@ -3054,6 +3696,25 @@ def cmd_daemon_run(args):
         entry = get_project_entry(project_key, project_dir, impl_name)
         choice = result.get("choice")
         chosen_text = result.get("text") or result.get("label") or choice
+
+        if kind == "budget" and choice in ("take_run", "local"):
+            if choice == "local":
+                suffix = f"\n\n🖥 <i>Sigue en la compu: /apply-implementation {html.escape(impl_name)} en un chat nuevo.</i>"
+            else:
+                who = result.get("answered_by") or "telegram"
+                info = next((p for p in known_projects(force=True) if same_dir(p["project_dir"], project_dir)), None)
+                if not info:
+                    suffix = "\n\n⚠️ <i>El proyecto no está entre los conocidos (remote.enabled con este bot).</i>"
+                else:
+                    t_level, _, t_body = take_implementation(info, impl_name, who)
+                    if t_level not in ("success", "info"):
+                        suffix = f"\n\n⚠️ <i>{html.escape(t_body)}</i>"
+                    else:
+                        r_level, _, r_body = run_implementation(info, impl_name, who, source="botón presupuesto")
+                        suffix = f"\n\n📲 <b>Control en Telegram.</b>\n{html.escape(r_body)}"
+            client.edit_message_text(target_chat, req_meta["msg_id"], req_meta["html_text"] + suffix,
+                                     reply_markup={"inline_keyboard": []})
+            return
 
         if kind == "budget":
             if choice in ("continue", "extra"):
@@ -3216,8 +3877,7 @@ def cmd_daemon_run(args):
                         reply_markup={"inline_keyboard": []},
                     )
                     return
-                info = next((p for p in known_projects(force=True)
-                             if os.path.abspath(p["project_dir"]) == os.path.abspath(project_dir or "")), None)
+                info = next((p for p in known_projects(force=True) if same_dir(p["project_dir"], project_dir)), None)
                 target_impl = impl_name
             else:
                 tgt = (req_meta.get("targets") or {}).get(choice) or {}
@@ -3232,6 +3892,16 @@ def cmd_daemon_run(args):
             return
 
         # kind == "ask"
+        result = dict(result, channel="telegram", req_id=req_id)
+        if read_answer_record(runtime_dir, req_id):
+            # Ya respondida en la compu (carrera con `request resolve`): gana la primera.
+            client.edit_message_text(
+                target_chat, req_meta["msg_id"],
+                req_meta["html_text"] + "\n\n🖥 <i>Ya se había respondido en la compu; esta respuesta no se aplicó.</i>",
+                reply_markup={"inline_keyboard": []},
+            )
+            return
+        write_answer_record(runtime_dir, req_id, result)
         timed_out_flag = timed_out_dir / f"{req_id}.flag"
         caller_gone = timed_out_flag.exists()
 
@@ -3269,6 +3939,16 @@ def cmd_daemon_run(args):
                 "decision": chosen_text,
             })
 
+        mf = load_yaml_file(mpath) if (mpath and mpath.exists()) else {}
+        if req_meta.get("channel") == LOCAL_CHANNEL or effective_control(mf, bool(entry)) == "local":
+            client.edit_message_text(
+                target_chat, req_meta["msg_id"],
+                req_meta["html_text"] + f"\n\n✅ <b>Decisión guardada en implementation.yaml:</b> {html.escape(str(chosen_text))}\n"
+                f"<i>La sesión de la compu ya no esperaba; la aplicará al continuar (/apply-implementation {html.escape(impl_name)}). "
+                f"Para continuar desde aquí: /take {html.escape(req_meta.get('project_name', ''))} {html.escape(impl_name)}</i>",
+                reply_markup={"inline_keyboard": []},
+            )
+            return
         is_paused = bool(entry.get("paused")) if entry else False
         relaunched = launch_agent_for_project(entry, mode="continue") if (entry and not is_paused) else False
         suffix = (
@@ -3443,6 +4123,7 @@ def cmd_daemon_run(args):
         try:
             review_ended_sessions()
             review_stalled_sessions()
+            prune_answer_records(runtime_dir)
         except Exception as e:
             print(f"[{now_iso()}] [WARN] Vigilante de sesiones: {e}", flush=True)
         return True
@@ -3598,18 +4279,18 @@ def cmd_daemon_run(args):
                                 client.send_message(chat_id, chunk)
                             continue
 
-                        if cmd_name in ("new", "run", "take"):
+                        if cmd_name in ("pending", "pendientes"):
+                            list_pending(chat_id)
+                            continue
+
+                        if cmd_name in ADMIN_USAGE:
                             if len(text) > MAX_REMOTE_DESCRIPTION + 200:
                                 client.send_message(chat_id, format_message("warn", f"/{cmd_name}", f"Mensaje demasiado largo (máx. {MAX_REMOTE_DESCRIPTION} caracteres de descripción)."))
                                 continue
-                            parts = cmd_rest.split(None, 2) if cmd_name == "new" else cmd_rest.split()
-                            usage = {
-                                "new": "/new <proyecto> <nombre-corto> <descripción…>",
-                                "run": "/run <proyecto> <nombre>",
-                                "take": "/take <proyecto> <nombre>",
-                            }[cmd_name]
-                            min_parts = 2
-                            if len(parts) < min_parts or (cmd_name != "new" and len(parts) != 2):
+                            with_rest = cmd_name in ("new", "answer", "done")
+                            parts = cmd_rest.split(None, 2) if with_rest else cmd_rest.split()
+                            usage = ADMIN_USAGE[cmd_name]
+                            if len(parts) < 2 or (not with_rest and len(parts) != 2):
                                 client.send_message(chat_id, format_message("info", f"Uso de /{cmd_name}", usage))
                                 continue
                             info, err = resolve_project_by_name(known_projects(force=True), parts[0])
@@ -3617,12 +4298,33 @@ def cmd_daemon_run(args):
                                 client.send_message(chat_id, format_message("warn", f"/{cmd_name}", err))
                                 continue
                             print(f"[{now_iso()}] [DAEMON] /{cmd_name} solicitado por {who}: {info['name']} · {parts[1][:60]}", flush=True)
-                            if cmd_name == "new":
-                                level, title, body = new_implementation(info, parts[1], parts[2] if len(parts) > 2 else "", who)
-                            elif cmd_name == "run":
-                                level, title, body = run_implementation(info, parts[1], who)
-                            else:
-                                level, title, body = take_implementation(info, parts[1], who)
+                            rest = parts[2] if len(parts) > 2 else ""
+                            if cmd_name == "info":
+                                for chunk in info_implementation(info, parts[1]):
+                                    client.send_message(chat_id, chunk)
+                                continue
+                            if cmd_name == "redeploy":
+                                level, title, body = redeploy_command(info, parts[1], who, chat_id)
+                                if level:
+                                    client.send_message(chat_id, format_message(level, title, body))
+                                continue
+                            handler = {
+                                "new": lambda: new_implementation(info, parts[1], rest, who),
+                                "run": lambda: run_implementation(info, parts[1], who),
+                                "take": lambda: take_implementation(info, parts[1], who),
+                                "answer": lambda: answer_implementation(info, parts[1], rest, who),
+                                "done": lambda: done_manual_step(info, parts[1], rest, who),
+                                "kill": lambda: kill_session(info, parts[1], who),
+                                "local": lambda: local_implementation(info, parts[1], who),
+                                "release": lambda: release_prompt(info, parts[1]),
+                                "cancel": lambda: cancel_prompt(info, parts[1], who),
+                            }[cmd_name]
+                            level, title, body = handler()
+                            client.send_message(chat_id, format_message(level, title, body))
+                            continue
+
+                        if text.startswith("CANCELAR "):
+                            level, title, body = cancel_confirmed(text[len("CANCELAR "):].strip(), who)
                             client.send_message(chat_id, format_message(level, title, body))
                             continue
 
@@ -3685,8 +4387,11 @@ def cmd_daemon_run(args):
                                                   f"o transfiérela con /take {info['name']} {target_impl}.")
                                     elif not info["remote"].get("allow_remote_release"):
                                         reason = f"{info['name']} · {target_impl}: el release remoto está desactivado (allow_remote_release: false)."
+                                    elif m.get("status") == "ready_to_release":
+                                        # Control remoto pero sin registro en la escucha: se registra y se libera.
+                                        matched_rel = register_impl(info, target_impl)
                                     else:
-                                        reason = f"{info['name']} · {target_impl} no está registrada en la escucha; usa /run {info['name']} {target_impl}."
+                                        reason = f"{info['name']} · {target_impl} está en estado {m.get('status')}; solo se libera una implementación ready_to_release."
                                     break
                                 if reason:
                                     client.send_message(chat_id, format_message("warn", "LIBERAR no aplicado", reason))
@@ -3696,6 +4401,12 @@ def cmd_daemon_run(args):
                                     "warn", f"[{matched_rel['project_name']} · {target_impl}] Control local",
                                     "La implementación se administra desde la computadora; no se libera desde aquí. "
                                     f"Transfiérela con /take {matched_rel['project_name']} {target_impl} o libérala en la compu.",
+                                ))
+                                continue
+                            if matched_rel and active_sessions(runtime_dir, project_dir=matched_rel.get("project_dir")):
+                                client.send_message(chat_id, format_message(
+                                    "warn", f"[{matched_rel['project_name']} · {target_impl}] Sesión en curso",
+                                    "Hay una sesión corriendo en ese proyecto; espera a que termine y vuelve a escribir LIBERAR.",
                                 ))
                                 continue
                             if matched_rel:
@@ -3756,7 +4467,7 @@ def cmd_daemon_run(args):
                                 format_message(
                                     "info",
                                     "Sin decisiones pendientes",
-                                    "Comandos: /help (con sugerencias), /projects, /status, /new, /run, /take, /pause [proyecto], /resume [proyecto], /stop.",
+                                    "Comandos: /help (con sugerencias), /projects, /status, /info, /pending, /answer, /run, /done, /kill, /take, /local, /release, /redeploy, /cancel, /new, /pause, /resume, /stop.",
                                 ),
                             )
                 except Exception as e:
@@ -3910,6 +4621,7 @@ def update_fixes_config_remote(config_path, remote_values):
         f'    max_redeploy_attempts: {remote_values.get("max_redeploy_attempts", DEFAULT_MAX_REDEPLOY_ATTEMPTS)}\n'
         f'    agent_command: {agent_cmd_val}\n'
         f'    allow_remote_create: {"true" if remote_values.get("allow_remote_create") else "false"}\n'
+        f'    local_mirror: {"false" if remote_values.get("local_mirror") is False else "true"}\n'
         f'    generate_command: {json.dumps(remote_values["generate_command"]) if remote_values.get("generate_command") else "null"}\n'
     )
     if not p.exists():
@@ -4020,6 +4732,7 @@ def cmd_configure(args):
         "max_redeploy_attempts": int(args.max_redeploy_attempts),
         "agent_command": absolutize_agent_command(args.agent_command) if args.agent_command else None,
         "allow_remote_create": _str_to_bool(args.allow_remote_create),
+        "local_mirror": _str_to_bool(args.local_mirror),
         "generate_command": absolutize_agent_command(args.generate_command) if args.generate_command else None,
     }
     update_fixes_config_remote(args.config, remote_values)
@@ -4047,6 +4760,7 @@ def cmd_configure(args):
                 f"Release remoto: {'Habilitado (requiere texto LIBERAR)' if remote_values['allow_remote_release'] else 'Desactivado (solo desde tu compu)'}\n"
                 f"Corregir y relanzar despliegue fallido: {'Botón [🛠 Corregir y relanzar], máx. ' + str(remote_values['max_redeploy_attempts']) + ' intentos' if remote_values['allow_remote_release'] else 'Solo desde tu compu (/apply-implementation <nombre> redeploy)'}\n"
                 f"Crear implementaciones desde Telegram (/new): {'Habilitado' if remote_values['allow_remote_create'] else 'Desactivado'}\n"
+                f"Preguntas de sesiones en la compu también aquí: {'Sí (gana la primera respuesta)' if remote_values['local_mirror'] else 'No'}\n"
                 "Escribe /help para ver comandos y sugerencias.",
             ),
         )
@@ -4102,6 +4816,7 @@ def main():
     p_cfg.add_argument("--notify-on", default="budget,decision,blocked,ready_to_release", help="Eventos separados por coma.")
     p_cfg.add_argument("--allow-remote-release", default="false", help="true|false (default false).")
     p_cfg.add_argument("--allow-remote-create", default="false", help="true|false (default false): permite /new <proyecto> <nombre> <descripción> desde Telegram.")
+    p_cfg.add_argument("--local-mirror", default="true", help="true|false (default true): las sesiones de la compu (control: local) también envían sus preguntas y avisos a Telegram; gana la primera respuesta.")
     p_cfg.add_argument("--generate-command", default="", help='Plantilla para /new; default derivada de --agent-command: \'claude -p "/generate-implementation {name} remote-request:{request_file}"\'.')
     p_cfg.add_argument("--auto-start-daemon", default="true", help="true|false (default true).")
     p_cfg.add_argument("--prevent-sleep", default="true", help="true|false (default true; usa caffeinate en macOS).")
@@ -4140,6 +4855,8 @@ def main():
     p_ask.add_argument("--output-path", default=".ia/results", help="Ruta base de resultados.")
     p_ask.add_argument("--fix-hash", default="", help="Hash del fix bloqueado (opcional).")
     p_ask.add_argument("--timeout", type=int, default=300, help="Segundos máximos de espera (0 = sin límite).")
+    p_ask.add_argument("--req-id", default="", help="Id de la pregunta (4-16 alfanuméricos); por defecto aleatorio. Se imprime en stderr al empezar.")
+    p_ask.add_argument("--mirror-local", action="store_true", help="Pregunta espejo de una sesión LOCAL: también se responde en el chat de la compu (request resolve); gana la primera respuesta.")
     p_ask.add_argument("--dry-run", action="store_true", help="Muestra payload sin enviarlo.")
     p_ask.set_defaults(func=cmd_ask)
 
@@ -4166,6 +4883,17 @@ def main():
     p_sess.add_argument("--config", default="fixes-config.yaml", help="Ruta a fixes-config.yaml.")
     p_sess.add_argument("--output-path", default=".ia/results", help="Ruta base de resultados.")
     p_sess.set_defaults(func=cmd_session)
+
+    # request (preguntas espejo: estado / respuesta dada en la compu / retiro)
+    p_req = sub.add_parser("request", help="Estado o resolución desde la compu de una pregunta enviada con ask (preguntas espejo).")
+    add_common_env_args(p_req)
+    p_req.add_argument("request_action", choices=["status", "resolve", "cancel"])
+    p_req.add_argument("req_id", help="Id de la pregunta (el de ask --req-id o el que ask imprime en stderr).")
+    p_req.add_argument("--answer", default="", help="Con 'resolve': respuesta dada en el chat de la compu.")
+    p_req.add_argument("--choice", default="", help="Con 'resolve': clave de la opción elegida (opcional).")
+    p_req.add_argument("--by", default="", help="Quién respondió (default local:<usuario>).")
+    p_req.add_argument("--config", default="fixes-config.yaml", help="Ruta a fixes-config.yaml.")
+    p_req.set_defaults(func=cmd_request)
 
     # _daemon-run (interno, invocado por daemon start)
     p_drun = sub.add_parser("_daemon-run", help=argparse.SUPPRESS)

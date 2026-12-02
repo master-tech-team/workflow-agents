@@ -70,6 +70,12 @@ instructions: |
   - Canal de control: el manifiesto se crea con `control: remote`, `control_since: <ahora>` y
     `control_by: "telegram:<requested_by>"`. Fuera de este modo (sesión local), `control: local` y
     `control_by: "local:<usuario git>"`.
+  - **Sesión local con espejo** (fuera del modo remoto, con `implementations.remote.enabled: true` y
+    `remote.local_mirror` distinto de `false`): cada pregunta al desarrollador (nombre, dudas, paso 5 de
+    confirmación) se hace a la vez en el chat y en Telegram con el "Protocolo de pregunta espejo" de
+    apply-implementation (`ask --mirror-local --req-id <id>` en segundo plano, `request resolve` si
+    responde en el chat, `request cancel` al terminar); gana la primera respuesta. Antes asegura la
+    escucha con `<script> daemon start --config fixes-config.yaml --output-path <base>` (sin nombre).
 
   ### 1. Inicialización
   - Ruta base: `output_path` o `.ia/results`. Carpeta de implementaciones: `<base>/implementations/`.

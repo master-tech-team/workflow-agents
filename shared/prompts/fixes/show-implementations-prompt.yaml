@@ -44,6 +44,9 @@ instructions: |
     (`orden | hash | scope | título | carga | estado | commit`, con la carga como `M·2` y, si existe
     `workload.actual`, los tokens reales, p. ej. `M·2 (102k)`), la carga restante con las sesiones
     estimadas, los pasos manuales con su estado y el registro de release si existe.
-  - Termina con la acción sugerida según el canal: `local` → `/apply-implementation <nombre>`; `remote` →
-    en Telegram `/run <proyecto> <nombre>` (o `/apply-implementation <nombre> control-local` para traerla
-    a la computadora).
+  - Termina con la acción sugerida según el canal: `local` → `/apply-implementation <nombre>` (con
+    `remote.enabled` y `local_mirror` activo, sus preguntas también llegan a Telegram y se responden desde
+    cualquiera de los dos lados); `remote` → en Telegram `/run <proyecto> <nombre>`, `/info <proyecto>
+    <nombre>` para el detalle (o `/apply-implementation <nombre> control-local` en la computadora, o
+    `/local <proyecto> <nombre>` en Telegram, para traerla a la computadora). Si hay una
+    `pending_decision` en espera, sugiere también `/answer <proyecto> <nombre> <respuesta>`.

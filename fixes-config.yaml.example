@@ -83,5 +83,8 @@ implementations:
     generate_command: null      # plantilla para /new; default: agent_command con '/generate-implementation {name} remote-request:{request_file}'
                                 # (la descripción viaja en un archivo 0600 del daemon, nunca por shell ni como argumento)
                                 # canal de control por implementación (control: remote|local en implementation.yaml): lo que se inicia desde
-                                # Telegram se administra allí y lo local en la compu; se transfiere con /take o /apply-implementation <nombre> control-local
+                                # Telegram se administra allí (/info, /answer, /done, /kill, /release, /cancel…) y lo local en la compu;
+                                # se transfiere con /take, /local o /apply-implementation <nombre> control-local
+    local_mirror: true          # las sesiones de la compu (control: local) también envían preguntas y avisos a Telegram;
+                                # se responde desde cualquiera de los dos lados y gana la primera respuesta
 

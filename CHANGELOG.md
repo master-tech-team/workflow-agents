@@ -2,6 +2,16 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.8.0] — 2026-12-02
+### Administración completa desde Telegram y preguntas de la compu respondibles desde los dos lados
+- **Espejo local**: con `control: local`, `remote.enabled` y `implementations.remote.local_mirror` (default `true`), cada pregunta de una sesión en la compu se hace a la vez en el chat y en Telegram. `ask --mirror-local --req-id <id>` corre en segundo plano (imprime `[ASK] req_id=…` en stderr). Gana la primera respuesta: desde Telegram, el `ask` termina con `channel: telegram`; desde el chat, `telegram-bridge request resolve <id> --answer "…"` libera al `ask`, retira los botones ("Respondida en la compu") y devuelve `already_answered` si Telegram ya había ganado. `request cancel` retira la pregunta y `request status` la consulta (para CLIs que no reactivan la sesión). Funciona con daemon y sin él (el `ask` directo revisa la resolución local entre sondeos cortos).
+- **Avisos espejo**: las sesiones locales también envían a Telegram los avisos de `notify_on`. El de presupuesto agotado trae `[📲 Pasar a Telegram y continuar]` (`/take` + `/run`) y `[🖥 Sigo en la compu]`; el de despliegue fallido sugiere `/take` + `/redeploy` en vez del botón.
+- **Nuevos comandos del daemon**: `/info`, `/pending` (reenvía las preguntas abiertas y lista las decisiones guardadas), `/answer`, `/done`, `/kill` (solo sesiones lanzadas por el daemon), `/local`, `/release` (→ `LIBERAR <nombre>`), `/redeploy` y `/cancel` (confirmación textual `CANCELAR <nombre>` en 5 min). Los que editan el manifiesto no lo hacen con una sesión viva de esa implementación y hacen commit solo del manifiesto. Menú del bot y `/help` actualizados.
+- Una respuesta desde Telegram a una pregunta local cuya sesión ya terminó se guarda en `pending_decision` sin intentar relanzar (la aplica la siguiente sesión, o `/take`).
+- `LIBERAR` registra y libera una implementación remota `ready_to_release` aunque no estuviera en la escucha, y se rechaza si hay una sesión corriendo en el proyecto.
+- Las rutas de proyecto se comparan resolviendo enlaces simbólicos (p. ej. `/var` → `/private/var` en macOS), en sesiones, botones y respuestas.
+- `configure` / `/config-telegram`: `--local-mirror` (default `true`) y opción de completar solo las claves nuevas de una configuración existente.
+
 ## [1.7.2] — 2026-12-02
 ### El daemon de Telegram ya no se cae por un error de red al responder
 - **Mensajes aislados en el daemon**: un error al procesar un mensaje (p. ej. `[Errno 54] Connection reset by peer` al contestar `/status`) tumbaba el daemon compartido: la respuesta se perdía y nadie escuchaba Telegram hasta el siguiente `daemon start`. Ahora se registra como `[WARN] Error procesando update` en `daemon.log` y el daemon sigue.

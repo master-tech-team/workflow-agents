@@ -111,20 +111,67 @@ instructions: |
   - **`mode: control-local`**: transferencia explícita sin aplicar fixes: hace lo mismo que la respuesta
     "sí" anterior, haz commit solo del manifiesto (`chore(impl): control local de <nombre>`) y termina.
     La transferencia inversa se hace desde Telegram con `/take <proyecto> <nombre>` (solo si no hay una
-    sesión local viva).
-  - **Con `control: local`** todo se pregunta y se informa en este chat: no uses `telegram-bridge ask`,
-    `notify` (tampoco avisos informativos: regla simple, sin mensajes a Telegram), botones, ni
-    `daemon start <nombre>` (no se registra en el daemon para relanzar). Si `remote.enabled` es true,
+    sesión local viva); desde Telegram también se devuelve a la compu con `/local <proyecto> <nombre>`.
+  - **Con `control: local`** la sesión se administra aquí: no uses `daemon start <nombre>` (no se registra
+    en el daemon para relanzar sesiones) ni botones de acciones remotas. Si `remote.enabled` es true,
     marca la sesión local al empezar con `<script> session start <nombre> --output-path <base>` (renuévalo
     en cada commit de fix; así `/take` no te quita la implementación a media sesión) y retírala al
     terminar, en cualquier salida, con `<script> session stop <nombre>`.
+  - **Espejo local (preguntas por los dos lados)**: con `control: local`, `remote.enabled: true` y
+    `remote.local_mirror` distinto de `false` (default `true`), toda pregunta al desarrollador se hace
+    **a la vez** en este chat y en Telegram, y gana la primera respuesta. Así puedes alejarte de la compu
+    y responder desde el celular. Si `local_mirror` es `false`, todo se pregunta e informa solo en este
+    chat, sin mensajes a Telegram.
+    - Al empezar (paso 1), además de `session start`, asegura la escucha sin registrar la implementación:
+      `<script> daemon start --config fixes-config.yaml --output-path <base>` (sin nombre; idempotente).
+    - **Protocolo de pregunta espejo** (cada pregunta: decisión de un fix, paso manual, cambios ajenos,
+      transferencia, confirmación de release o de corrección de despliegue):
+      1. Genera un id: `req=$(openssl rand -hex 4)`.
+      2. Lanza **en segundo plano** (en Claude Code: Bash con `run_in_background: true`) la misma pregunta:
+         `<script> ask --mirror-local --req-id <req> --implementation <nombre> --fix-hash <hash> --title "<título>" --question "<contexto y pregunta>" --option "A:<opción A>" ... --timeout 43200`
+         (sin `pause` obligatorio; agrega las opciones que ofrezcas en el chat).
+      3. Haz la misma pregunta en este chat, menciona que también puede responder en Telegram, y termina
+         el turno esperando.
+      4. **Si la respuesta llega por Telegram** (el proceso en segundo plano termina y te reactiva con un
+         JSON `status: answered`, `channel: telegram`): úsala, dilo en el chat ("respondido desde
+         Telegram: …"), regístrala en `decisions` con `channel: telegram` y continúa.
+      5. **Si responde en el chat**: ejecuta `<script> request resolve <req> --answer "<respuesta>" [--choice <clave>]`
+         antes de continuar. Si devuelve `already_answered`, Telegram ganó: usa esa respuesta y avísalo.
+         Si no, registra la decisión con `channel: local`; los botones en Telegram se retiran solos.
+      6. Al terminar la sesión por cualquier motivo con una pregunta espejo abierta, retírala con
+         `<script> request cancel <req>`.
+      - Si tu CLI no reactiva la sesión cuando termina un proceso en segundo plano, lanza el `ask` en
+        segundo plano igual y, en cada mensaje nuevo del desarrollador, consulta primero
+        `<script> request status <req>`: si está `answered`, esa respuesta gana.
+      - Si `ask` falla (sin red, sin credenciales), sigue solo con el chat y menciónalo una vez.
+    - **Avisos espejo** (informativos, sin acciones remotas): para los eventos de `notify_on` envía el
+      mismo `notify` que una sesión remota (presupuesto, bloqueo, listo para release, despliegue
+      fallido). Antes del aviso de presupuesto agotado o de cualquier fin de sesión, ejecuta
+      `session stop`: el aviso de presupuesto de una implementación local trae los botones
+      `[📲 Pasar a Telegram y continuar]` (`/take` + `/run`) y `[🖥 Sigo en la compu]`, y `/take` se
+      rechaza mientras la sesión local siga marcada.
+    - Una decisión respondida en Telegram después de que la sesión local terminó queda guardada en
+      `pending_decision` (`status: resolved`): la siguiente sesión la aplica (paso 1).
   - **Con `control: remote`** aplica la sección siguiente; en el resto del prompt, "remoto activo"
-    significa `remote.enabled: true` **y** `control: remote`.
+    significa `remote.enabled: true` **y** `control: remote`. Donde el resto del prompt dice "con remoto
+    activo, pregunta con `ask`", en una sesión local con espejo activo aplica el protocolo de pregunta
+    espejo (y en los avisos, los avisos espejo).
 
   ### Comunicación remota (Telegram, opcional)
   - Activa solo cuando hay "remoto activo": `fixes-config.yaml` → `implementations.remote.enabled` es
     `true` (se configura con `/config-telegram`) **y** la implementación tiene `control: remote` (sección
-    anterior). Si no, todo el flujo funciona en local sin scripts remotos.
+    anterior). Con `control: local` solo aplican el espejo local (preguntas y avisos, sección anterior) y
+    sus mismas opciones de script; sin `remote.enabled`, todo el flujo funciona en local sin scripts remotos.
+  - **Administración desde Telegram** (lo que se inicia allí se administra allí): además de `/run`,
+    `/take`, `/new`, botones y `LIBERAR`, el desarrollador puede usar `/info` (fixes, pasos manuales,
+    decisión pendiente y log), `/pending` (reenvía preguntas abiertas), `/answer <proyecto> <nombre>
+    <respuesta>` (resuelve `pending_decision`; con control remoto relanza la sesión), `/done <proyecto>
+    <nombre> <paso> [notas]` (marca un paso manual `done` con evento `manual_step_done`), `/kill`
+    (detiene la sesión remota en curso), `/local` (devuelve el control a la compu), `/release`
+    (valida y pide `LIBERAR <nombre>`), `/redeploy` y `/cancel` (estado `canceled` tras escribir
+    `CANCELAR <nombre>`). Estos comandos editan el manifiesto y hacen commit solo de él: al empezar,
+    respeta lo que encuentres (pasos manuales ya `done`, `pending_decision` resuelta, `status: canceled`
+    → infórmalo y termina).
   - Script: `implementations.remote.script` (default `.ia/shared/fixes/scripts/telegram-bridge`), usando
     `--env-file <env_file>` y `--env-prefix <env_prefix>` (default `TELEGRAM_`), más `--include-github-url`
     si `include_github_url` es `true`. Nunca incluyas secretos, `.env` ni logs completos en los mensajes.
@@ -219,7 +266,8 @@ instructions: |
     transferencia y termina; con sesión local sobre `control: remote`, pregunta antes de seguir.
   - Con remoto activo y `auto_start_daemon` distinto de `false`, asegura el proceso de escucha en segundo
     plano ejecutando `<script> daemon start <nombre> --config fixes-config.yaml --output-path <base>`.
-    Con `control: local` y `remote.enabled`, ejecuta en su lugar `<script> session start <nombre> --output-path <base>`.
+    Con `control: local` y `remote.enabled`, ejecuta en su lugar `<script> session start <nombre> --output-path <base>`
+    y, con espejo local activo, `<script> daemon start --config fixes-config.yaml --output-path <base>` (sin nombre).
   - Si `pending_decision` tiene `stage: planning` (decisión pendiente de un /generate-implementation
     remoto) y ya está `resolved`, completa primero el plan con esa decisión (genera vía `generate-fix` los
     fixes que faltaban, actualiza el manifiesto y `context-pack.md`, commit
@@ -596,12 +644,13 @@ instructions: |
   - Responde siempre con la causa, la corrección, la rama hotfix, el resultado del despliegue y el
     intento usado (`<n>/<max>`).
 
-  - Con `control: local` todo el modo redeploy se conversa en este chat (sin botones ni `ask`); el daemon
-    rechaza el botón `[🛠 Corregir y relanzar]` de implementaciones locales.
+  - Con `control: local` el modo redeploy se conversa en este chat (con espejo local activo, la
+    confirmación también llega a Telegram como pregunta espejo); el daemon no ofrece el botón
+    `[🛠 Corregir y relanzar]` para implementaciones locales y sugiere `/take` + `/redeploy`.
 
   ### 8. Índice y respuesta
   - Con `control: local` y `remote.enabled`, al terminar por cualquier motivo ejecuta
-    `<script> session stop <nombre>`.
+    `<script> session stop <nombre>` y retira con `request cancel` cualquier pregunta espejo abierta.
   - Actualiza la fila de la implementación en `<base>/implementations/00-implementaciones.md`
     (estado, avance, fecha de liberación) en cada commit de manifiesto.
   - Termina siempre con: canal de control (`remote`/`local`), estado, avance `<implemented>/<total>`, rama actual, siguiente acción
