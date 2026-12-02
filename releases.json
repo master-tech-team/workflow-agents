@@ -1,9 +1,20 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.7.1",
+  "latest": "1.7.2",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.7.2",
+      "date": "2026-12-02",
+      "title": "El daemon de Telegram ya no se cae por un error de red al responder",
+      "breaking": false,
+      "highlights": [
+        "Un corte de red al responder (p. ej. Connection reset by peer al contestar /status) tumbaba el daemon compartido: se perdía la respuesta y nadie escuchaba Telegram. Ahora cada mensaje se procesa aislado: si falla, se registra en daemon.log y el daemon sigue.",
+        "El cliente reintenta hasta 2 veces los errores de red pasajeros y los HTTP 5xx (no getUpdates, que ya reintenta el bucle; no los 4xx).",
+        "Las respuestas por botón o por texto se guardan antes de enviar el acuse \"Recibido\": si el acuse falla, la decisión no se pierde."
+      ]
+    },
     {
       "version": "1.7.1",
       "date": "2026-12-02",

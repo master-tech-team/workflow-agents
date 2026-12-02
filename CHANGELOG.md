@@ -2,6 +2,12 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.7.2] — 2026-12-02
+### El daemon de Telegram ya no se cae por un error de red al responder
+- **Mensajes aislados en el daemon**: un error al procesar un mensaje (p. ej. `[Errno 54] Connection reset by peer` al contestar `/status`) tumbaba el daemon compartido: la respuesta se perdía y nadie escuchaba Telegram hasta el siguiente `daemon start`. Ahora se registra como `[WARN] Error procesando update` en `daemon.log` y el daemon sigue.
+- **Reintentos en `TelegramClient.call`**: hasta 2 reintentos con espera creciente ante errores de red pasajeros (`URLError`, conexión reiniciada, timeout) y HTTP 5xx. `getUpdates` no se reintenta ahí (ya lo hace el bucle) ni los 4xx. Un reintento de `sendMessage` puede duplicar un mensaje; se prefiere a perderlo.
+- **Respuestas guardadas antes del acuse**: botones y respuestas por texto se registran (`complete_request`) antes de enviar el "Recibido", para que un fallo del acuse no pierda la decisión.
+
 ## [1.7.1] — 2026-12-02
 ### Sesiones remotas que no se quedan calladas y un solo daemon por bot
 - **Corte de subagentes en `claude -p`**: el CLI detiene las tareas en segundo plano 10 min después del último turno; un fix L quedaba a medias y la sesión moría sin avisar. Las sesiones que lanza el daemon (y `watch`) heredan `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` vía `agent_env()`.

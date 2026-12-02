@@ -179,6 +179,14 @@ def load_env_file(path):
         os.environ.setdefault(key, value)
 
 
+NETWORK_RETRIES = 2            # reintentos ante errores de red pasajeros (1.7.2)
+NETWORK_RETRY_DELAY_SEC = 1.5
+
+
+class TransientTelegramError(RuntimeError):
+    """Error de red o HTTP 5xx de Telegram que vale la pena reintentar."""
+
+
 def redact(text, token):
     if token and text:
         return str(text).replace(token, "***REDACTED***")
@@ -239,6 +247,22 @@ class TelegramClient:
         self.state_file = Path(state_file) if state_file else (resolve_runtime_dir(token) / "offset")
 
     def call(self, method, payload=None, http_timeout=35):
+        """Llama a la API; reintenta errores de red pasajeros y HTTP 5xx (1.7.2).
+
+        getUpdates no se reintenta aquí: el bucle del daemon/ask ya lo hace. Un reintento de
+        sendMessage puede duplicar un mensaje si Telegram lo recibió antes del corte; se prefiere
+        a perderlo.
+        """
+        attempts = 1 if method == "getUpdates" else NETWORK_RETRIES + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                return self._call_once(method, payload, http_timeout)
+            except TransientTelegramError:
+                if attempt >= attempts:
+                    raise
+                time.sleep(NETWORK_RETRY_DELAY_SEC * attempt)
+
+    def _call_once(self, method, payload, http_timeout):
         url = f"{self.base_url}/{method}"
         data = json.dumps(payload or {}).encode("utf-8")
         req = urllib.request.Request(
@@ -257,12 +281,18 @@ class TelegramClient:
                 err_body = e.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
-            raise RuntimeError(
+            exc = TransientTelegramError if e.code >= 500 else RuntimeError
+            raise exc(
                 f"Telegram API HTTP {e.code} en {method}: {redact(err_body or e.reason, self.token)}"
             ) from None
         except urllib.error.URLError as e:
-            raise RuntimeError(
+            raise TransientTelegramError(
                 f"Error de red al contactar Telegram ({method}): {redact(e.reason, self.token)}"
+            ) from None
+        except (ConnectionError, TimeoutError) as e:
+            # p. ej. [Errno 54] Connection reset by peer al leer la respuesta.
+            raise TransientTelegramError(
+                f"Error de red al contactar Telegram ({method}): {redact(e, self.token)}"
             ) from None
         except Exception as e:
             raise RuntimeError(
@@ -3503,231 +3533,240 @@ def cmd_daemon_run(args):
             conflict_state["since"] = 0.0
 
             for upd in updates or []:
-                offset = upd["update_id"] + 1
-                client.save_offset(offset)
+                try:
+                    offset = upd["update_id"] + 1
+                    client.save_offset(offset)
 
-                cb = upd.get("callback_query")
-                if cb:
-                    chat_id = str(cb.get("message", {}).get("chat", {}).get("id", ""))
-                    if chat_id not in allowed_set:
-                        client.answer_callback(cb["id"], "No autorizado.")
-                        continue
-                    data = cb.get("data", "")
-                    req_id, _, choice_key = data.partition(":")
-                    with state_lock:
-                        req_meta = active_requests.pop(req_id, None)
-                    if not req_meta:
-                        client.answer_callback(cb["id"], "Esta solicitud ya fue respondida o expiró.")
-                        continue
-                    label = req_meta["options_map"].get(choice_key, choice_key)
-                    sender = cb.get("from", {})
-                    who = sender.get("username") or sender.get("first_name") or chat_id
-                    client.answer_callback(cb["id"], f"Recibido: {label[:80]}")
-                    last_activity[0] = time.monotonic()
-                    complete_request(req_meta, {
-                        "status": "answered",
-                        "mode": "button",
-                        "choice": choice_key,
-                        "label": label,
-                        "text": label,
-                        "chat_id": chat_id,
-                        "answered_by": who,
-                        "answered_at": now_iso(),
-                    })
-                    continue
-
-                msg = upd.get("message")
-                if msg:
-                    chat_id = str(msg.get("chat", {}).get("id", ""))
-                    if chat_id not in allowed_set:
-                        continue
-                    text = (msg.get("text") or "").strip()
-                    if not text:
-                        continue
-                    last_activity[0] = time.monotonic()
-                    low = text.lower()
-                    sender = msg.get("from", {})
-                    who = str(sender.get("username") or sender.get("first_name") or chat_id)[:64]
-
-                    # Comandos con argumentos: /cmd@MiBot args → cmd, args (texto nunca va a un shell).
-                    cmd_name, cmd_rest = "", ""
-                    if text.startswith("/"):
-                        head, _, cmd_rest = text.partition(" ")
-                        cmd_name = head[1:].split("@", 1)[0].lower()
-                        cmd_rest = cmd_rest.strip()
-                        if cmd_name in ("status", "stop", "stop_daemon"):
-                            low = "/" + cmd_name
-
-                    if cmd_name in ("help", "start", "ayuda"):
-                        send_help(chat_id, cmd_rest.split()[0] if cmd_rest else "")
-                        continue
-
-                    if cmd_name in ("projects", "proyectos"):
-                        for chunk in chunk_html_blocks([format_projects()]):
-                            client.send_message(chat_id, chunk)
-                        continue
-
-                    if cmd_name in ("new", "run", "take"):
-                        if len(text) > MAX_REMOTE_DESCRIPTION + 200:
-                            client.send_message(chat_id, format_message("warn", f"/{cmd_name}", f"Mensaje demasiado largo (máx. {MAX_REMOTE_DESCRIPTION} caracteres de descripción)."))
+                    cb = upd.get("callback_query")
+                    if cb:
+                        chat_id = str(cb.get("message", {}).get("chat", {}).get("id", ""))
+                        if chat_id not in allowed_set:
+                            client.answer_callback(cb["id"], "No autorizado.")
                             continue
-                        parts = cmd_rest.split(None, 2) if cmd_name == "new" else cmd_rest.split()
-                        usage = {
-                            "new": "/new <proyecto> <nombre-corto> <descripción…>",
-                            "run": "/run <proyecto> <nombre>",
-                            "take": "/take <proyecto> <nombre>",
-                        }[cmd_name]
-                        min_parts = 2
-                        if len(parts) < min_parts or (cmd_name != "new" and len(parts) != 2):
-                            client.send_message(chat_id, format_message("info", f"Uso de /{cmd_name}", usage))
+                        data = cb.get("data", "")
+                        req_id, _, choice_key = data.partition(":")
+                        with state_lock:
+                            req_meta = active_requests.pop(req_id, None)
+                        if not req_meta:
+                            client.answer_callback(cb["id"], "Esta solicitud ya fue respondida o expiró.")
                             continue
-                        info, err = resolve_project_by_name(known_projects(force=True), parts[0])
-                        if err:
-                            client.send_message(chat_id, format_message("warn", f"/{cmd_name}", err))
-                            continue
-                        print(f"[{now_iso()}] [DAEMON] /{cmd_name} solicitado por {who}: {info['name']} · {parts[1][:60]}", flush=True)
-                        if cmd_name == "new":
-                            level, title, body = new_implementation(info, parts[1], parts[2] if len(parts) > 2 else "", who)
-                        elif cmd_name == "run":
-                            level, title, body = run_implementation(info, parts[1], who)
-                        else:
-                            level, title, body = take_implementation(info, parts[1], who)
-                        client.send_message(chat_id, format_message(level, title, body))
-                        continue
-
-                    if low in ("/status", "status"):
-                        client.send_message(chat_id, format_all_status())
-                        continue
-
-                    if low in ("/stop", "/stop_daemon"):
-                        client.send_message(chat_id, format_message("info", "Escucha detenida", "El proceso compartido de Telegram se ha detenido."))
-                        stop_event.set()
-                        break
-
-                    if low.startswith("/pause") or low in ("pause", "pausar"):
-                        flt = text.split(None, 1)[1].strip().lower() if " " in text else ""
-                        affected = []
-                        with _FileLock(runtime_dir / "daemon.lock"):
-                            projects = load_projects_registry(runtime_dir)
-                            for k, ent in projects.items():
-                                if not flt or flt in ent.get("project_name", "").lower() or flt in ent.get("implementation", "").lower():
-                                    ent["paused"] = True
-                                    affected.append(f"{ent.get('project_name')} · {ent.get('implementation')}")
-                            save_projects_registry(runtime_dir, projects)
-                        detail = "\n".join(f"• {a}" for a in affected) if affected else "No coincidió ningún proyecto activo."
-                        client.send_message(chat_id, format_message("warn", "Pausa aplicada", detail))
-                        continue
-
-                    if low.startswith("/resume"):
-                        flt = text.split(None, 1)[1].strip().lower() if " " in text else ""
-                        affected = []
-                        with _FileLock(runtime_dir / "daemon.lock"):
-                            projects = load_projects_registry(runtime_dir)
-                            for k, ent in projects.items():
-                                if not flt or flt in ent.get("project_name", "").lower() or flt in ent.get("implementation", "").lower():
-                                    ent["paused"] = False
-                                    affected.append(f"{ent.get('project_name')} · {ent.get('implementation')}")
-                            save_projects_registry(runtime_dir, projects)
-                        detail = "\n".join(f"• {a}" for a in affected) if affected else "No coincidió ningún proyecto activo."
-                        client.send_message(chat_id, format_message("success", "Pausa retirada", detail))
-                        continue
-
-                    # Confirmación explícita de release remoto: LIBERAR <impl>
-                    if text.startswith("LIBERAR "):
-                        target_impl = text[len("LIBERAR "):].strip()
-                        matched_rel = None
-                        for ent in load_projects_registry(runtime_dir).values():
-                            if ent.get("implementation") == target_impl and ent.get("allow_remote_release"):
-                                matched_rel = ent
-                                break
-                        if not matched_rel and IMPL_SLUG_RE.match(target_impl or ""):
-                            # Explica por qué no se libera una implementación conocida pero no registrada.
-                            reason = None
-                            for info in known_projects(force=True):
-                                mp = manifest_path_for(info["project_dir"], info.get("output_path"), target_impl)
-                                if not mp.exists():
-                                    continue
-                                m = load_yaml_file(mp) or {}
-                                in_reg = make_project_key(info["project_dir"], target_impl) in load_projects_registry(runtime_dir)
-                                if effective_control(m, in_reg) == "local":
-                                    reason = (f"{info['name']} · {target_impl} está bajo control local; se libera desde la computadora "
-                                              f"o transfiérela con /take {info['name']} {target_impl}.")
-                                elif not info["remote"].get("allow_remote_release"):
-                                    reason = f"{info['name']} · {target_impl}: el release remoto está desactivado (allow_remote_release: false)."
-                                else:
-                                    reason = f"{info['name']} · {target_impl} no está registrada en la escucha; usa /run {info['name']} {target_impl}."
-                                break
-                            if reason:
-                                client.send_message(chat_id, format_message("warn", "LIBERAR no aplicado", reason))
-                                continue
-                        if matched_rel and entry_control(matched_rel) == "local":
-                            client.send_message(chat_id, format_message(
-                                "warn", f"[{matched_rel['project_name']} · {target_impl}] Control local",
-                                "La implementación se administra desde la computadora; no se libera desde aquí. "
-                                f"Transfiérela con /take {matched_rel['project_name']} {target_impl} o libérala en la compu.",
-                            ))
-                            continue
-                        if matched_rel:
-                            client.send_message(
-                                chat_id,
-                                format_message("release", f"[{matched_rel['project_name']} · {target_impl}] Liberando", "Ejecutando cierre y release…"),
-                            )
-                            print(f"[{now_iso()}] [DAEMON] LIBERAR confirmado: {matched_rel['project_name']} · {target_impl}", flush=True)
-                            launch_agent_for_project(matched_rel, mode="release")
-                            continue
-
-                    # Texto libre: enrutar por Reply exacto o única pregunta pendiente
-                    reply_msg_id = (msg.get("reply_to_message") or {}).get("message_id")
-                    with state_lock:
-                        routed, reason = route_free_text_request(active_requests, reply_to_msg_id=reply_msg_id)
-                        if reason in ("reply_match", "single_match") and routed:
-                            active_requests.pop(routed["req_id"], None)
-
-                    if reason == "ambiguous":
-                        pend_list = "\n".join(
-                            f"• [{r.get('project_name')} · {r.get('implementation')}] (fix {r.get('fix_hash') or 'general'})"
-                            for r in routed
-                        )
-                        client.send_message(
-                            chat_id,
-                            format_message(
-                                "warn",
-                                f"Hay {len(routed)} decisiones pendientes",
-                                pend_list + "\n\nHaz Reply (responder) al mensaje exacto que quieres contestar o pulsa uno de sus botones.",
-                            ),
-                        )
-                    elif reason in ("reply_match", "single_match") and routed:
-                        sender = msg.get("from", {})
+                        label = req_meta["options_map"].get(choice_key, choice_key)
+                        sender = cb.get("from", {})
                         who = sender.get("username") or sender.get("first_name") or chat_id
-                        matched_key = None
-                        for k in routed["options_map"]:
-                            if low == k.lower():
-                                matched_key = k
-                                break
-                        client.send_message(
-                            chat_id,
-                            f"👍 Recibido para <b>[{html.escape(routed.get('project_name', ''))} · {html.escape(routed.get('implementation', ''))}]</b>: "
-                            f"<code>{html.escape(text[:200])}</code>",
-                        )
-                        complete_request(routed, {
+                        last_activity[0] = time.monotonic()
+                        complete_request(req_meta, {
                             "status": "answered",
-                            "mode": "text",
-                            "choice": matched_key or "custom",
-                            "label": routed["options_map"].get(matched_key, text) if matched_key else text,
-                            "text": text,
+                            "mode": "button",
+                            "choice": choice_key,
+                            "label": label,
+                            "text": label,
                             "chat_id": chat_id,
                             "answered_by": who,
                             "answered_at": now_iso(),
                         })
-                    else:
-                        client.send_message(
-                            chat_id,
-                            format_message(
-                                "info",
-                                "Sin decisiones pendientes",
-                                "Comandos: /help (con sugerencias), /projects, /status, /new, /run, /take, /pause [proyecto], /resume [proyecto], /stop.",
-                            ),
-                        )
+                        client.answer_callback(cb["id"], f"Recibido: {label[:80]}")
+                        continue
+
+                    msg = upd.get("message")
+                    if msg:
+                        chat_id = str(msg.get("chat", {}).get("id", ""))
+                        if chat_id not in allowed_set:
+                            continue
+                        text = (msg.get("text") or "").strip()
+                        if not text:
+                            continue
+                        last_activity[0] = time.monotonic()
+                        low = text.lower()
+                        sender = msg.get("from", {})
+                        who = str(sender.get("username") or sender.get("first_name") or chat_id)[:64]
+
+                        # Comandos con argumentos: /cmd@MiBot args → cmd, args (texto nunca va a un shell).
+                        cmd_name, cmd_rest = "", ""
+                        if text.startswith("/"):
+                            head, _, cmd_rest = text.partition(" ")
+                            cmd_name = head[1:].split("@", 1)[0].lower()
+                            cmd_rest = cmd_rest.strip()
+                            if cmd_name in ("status", "stop", "stop_daemon"):
+                                low = "/" + cmd_name
+
+                        if cmd_name in ("help", "start", "ayuda"):
+                            send_help(chat_id, cmd_rest.split()[0] if cmd_rest else "")
+                            continue
+
+                        if cmd_name in ("projects", "proyectos"):
+                            for chunk in chunk_html_blocks([format_projects()]):
+                                client.send_message(chat_id, chunk)
+                            continue
+
+                        if cmd_name in ("new", "run", "take"):
+                            if len(text) > MAX_REMOTE_DESCRIPTION + 200:
+                                client.send_message(chat_id, format_message("warn", f"/{cmd_name}", f"Mensaje demasiado largo (máx. {MAX_REMOTE_DESCRIPTION} caracteres de descripción)."))
+                                continue
+                            parts = cmd_rest.split(None, 2) if cmd_name == "new" else cmd_rest.split()
+                            usage = {
+                                "new": "/new <proyecto> <nombre-corto> <descripción…>",
+                                "run": "/run <proyecto> <nombre>",
+                                "take": "/take <proyecto> <nombre>",
+                            }[cmd_name]
+                            min_parts = 2
+                            if len(parts) < min_parts or (cmd_name != "new" and len(parts) != 2):
+                                client.send_message(chat_id, format_message("info", f"Uso de /{cmd_name}", usage))
+                                continue
+                            info, err = resolve_project_by_name(known_projects(force=True), parts[0])
+                            if err:
+                                client.send_message(chat_id, format_message("warn", f"/{cmd_name}", err))
+                                continue
+                            print(f"[{now_iso()}] [DAEMON] /{cmd_name} solicitado por {who}: {info['name']} · {parts[1][:60]}", flush=True)
+                            if cmd_name == "new":
+                                level, title, body = new_implementation(info, parts[1], parts[2] if len(parts) > 2 else "", who)
+                            elif cmd_name == "run":
+                                level, title, body = run_implementation(info, parts[1], who)
+                            else:
+                                level, title, body = take_implementation(info, parts[1], who)
+                            client.send_message(chat_id, format_message(level, title, body))
+                            continue
+
+                        if low in ("/status", "status"):
+                            client.send_message(chat_id, format_all_status())
+                            continue
+
+                        if low in ("/stop", "/stop_daemon"):
+                            client.send_message(chat_id, format_message("info", "Escucha detenida", "El proceso compartido de Telegram se ha detenido."))
+                            stop_event.set()
+                            break
+
+                        if low.startswith("/pause") or low in ("pause", "pausar"):
+                            flt = text.split(None, 1)[1].strip().lower() if " " in text else ""
+                            affected = []
+                            with _FileLock(runtime_dir / "daemon.lock"):
+                                projects = load_projects_registry(runtime_dir)
+                                for k, ent in projects.items():
+                                    if not flt or flt in ent.get("project_name", "").lower() or flt in ent.get("implementation", "").lower():
+                                        ent["paused"] = True
+                                        affected.append(f"{ent.get('project_name')} · {ent.get('implementation')}")
+                                save_projects_registry(runtime_dir, projects)
+                            detail = "\n".join(f"• {a}" for a in affected) if affected else "No coincidió ningún proyecto activo."
+                            client.send_message(chat_id, format_message("warn", "Pausa aplicada", detail))
+                            continue
+
+                        if low.startswith("/resume"):
+                            flt = text.split(None, 1)[1].strip().lower() if " " in text else ""
+                            affected = []
+                            with _FileLock(runtime_dir / "daemon.lock"):
+                                projects = load_projects_registry(runtime_dir)
+                                for k, ent in projects.items():
+                                    if not flt or flt in ent.get("project_name", "").lower() or flt in ent.get("implementation", "").lower():
+                                        ent["paused"] = False
+                                        affected.append(f"{ent.get('project_name')} · {ent.get('implementation')}")
+                                save_projects_registry(runtime_dir, projects)
+                            detail = "\n".join(f"• {a}" for a in affected) if affected else "No coincidió ningún proyecto activo."
+                            client.send_message(chat_id, format_message("success", "Pausa retirada", detail))
+                            continue
+
+                        # Confirmación explícita de release remoto: LIBERAR <impl>
+                        if text.startswith("LIBERAR "):
+                            target_impl = text[len("LIBERAR "):].strip()
+                            matched_rel = None
+                            for ent in load_projects_registry(runtime_dir).values():
+                                if ent.get("implementation") == target_impl and ent.get("allow_remote_release"):
+                                    matched_rel = ent
+                                    break
+                            if not matched_rel and IMPL_SLUG_RE.match(target_impl or ""):
+                                # Explica por qué no se libera una implementación conocida pero no registrada.
+                                reason = None
+                                for info in known_projects(force=True):
+                                    mp = manifest_path_for(info["project_dir"], info.get("output_path"), target_impl)
+                                    if not mp.exists():
+                                        continue
+                                    m = load_yaml_file(mp) or {}
+                                    in_reg = make_project_key(info["project_dir"], target_impl) in load_projects_registry(runtime_dir)
+                                    if effective_control(m, in_reg) == "local":
+                                        reason = (f"{info['name']} · {target_impl} está bajo control local; se libera desde la computadora "
+                                                  f"o transfiérela con /take {info['name']} {target_impl}.")
+                                    elif not info["remote"].get("allow_remote_release"):
+                                        reason = f"{info['name']} · {target_impl}: el release remoto está desactivado (allow_remote_release: false)."
+                                    else:
+                                        reason = f"{info['name']} · {target_impl} no está registrada en la escucha; usa /run {info['name']} {target_impl}."
+                                    break
+                                if reason:
+                                    client.send_message(chat_id, format_message("warn", "LIBERAR no aplicado", reason))
+                                    continue
+                            if matched_rel and entry_control(matched_rel) == "local":
+                                client.send_message(chat_id, format_message(
+                                    "warn", f"[{matched_rel['project_name']} · {target_impl}] Control local",
+                                    "La implementación se administra desde la computadora; no se libera desde aquí. "
+                                    f"Transfiérela con /take {matched_rel['project_name']} {target_impl} o libérala en la compu.",
+                                ))
+                                continue
+                            if matched_rel:
+                                client.send_message(
+                                    chat_id,
+                                    format_message("release", f"[{matched_rel['project_name']} · {target_impl}] Liberando", "Ejecutando cierre y release…"),
+                                )
+                                print(f"[{now_iso()}] [DAEMON] LIBERAR confirmado: {matched_rel['project_name']} · {target_impl}", flush=True)
+                                launch_agent_for_project(matched_rel, mode="release")
+                                continue
+
+                        # Texto libre: enrutar por Reply exacto o única pregunta pendiente
+                        reply_msg_id = (msg.get("reply_to_message") or {}).get("message_id")
+                        with state_lock:
+                            routed, reason = route_free_text_request(active_requests, reply_to_msg_id=reply_msg_id)
+                            if reason in ("reply_match", "single_match") and routed:
+                                active_requests.pop(routed["req_id"], None)
+
+                        if reason == "ambiguous":
+                            pend_list = "\n".join(
+                                f"• [{r.get('project_name')} · {r.get('implementation')}] (fix {r.get('fix_hash') or 'general'})"
+                                for r in routed
+                            )
+                            client.send_message(
+                                chat_id,
+                                format_message(
+                                    "warn",
+                                    f"Hay {len(routed)} decisiones pendientes",
+                                    pend_list + "\n\nHaz Reply (responder) al mensaje exacto que quieres contestar o pulsa uno de sus botones.",
+                                ),
+                            )
+                        elif reason in ("reply_match", "single_match") and routed:
+                            sender = msg.get("from", {})
+                            who = sender.get("username") or sender.get("first_name") or chat_id
+                            matched_key = None
+                            for k in routed["options_map"]:
+                                if low == k.lower():
+                                    matched_key = k
+                                    break
+                            complete_request(routed, {
+                                "status": "answered",
+                                "mode": "text",
+                                "choice": matched_key or "custom",
+                                "label": routed["options_map"].get(matched_key, text) if matched_key else text,
+                                "text": text,
+                                "chat_id": chat_id,
+                                "answered_by": who,
+                                "answered_at": now_iso(),
+                            })
+                            client.send_message(
+                                chat_id,
+                                f"👍 Recibido para <b>[{html.escape(routed.get('project_name', ''))} · {html.escape(routed.get('implementation', ''))}]</b>: "
+                                f"<code>{html.escape(text[:200])}</code>",
+                            )
+                        else:
+                            client.send_message(
+                                chat_id,
+                                format_message(
+                                    "info",
+                                    "Sin decisiones pendientes",
+                                    "Comandos: /help (con sugerencias), /projects, /status, /new, /run, /take, /pause [proyecto], /resume [proyecto], /stop.",
+                                ),
+                            )
+                except Exception as e:
+                    # Un mensaje que falla (p. ej. red caída al responder /status) no debe tumbar el
+                    # daemon compartido: se registra y se sigue con el siguiente (1.7.2).
+                    print(
+                        f"[{now_iso()}] [WARN] Error procesando update {upd.get('update_id')}: "
+                        f"{redact(e, client.token)}",
+                        flush=True,
+                    )
     finally:
         stop_event.set()
         # Solo borra daemon.pid si es el suyo: un daemon viejo que termina no debe dejar sin
