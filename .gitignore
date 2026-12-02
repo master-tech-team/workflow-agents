@@ -4,9 +4,16 @@ __pycache__/
 .venv/
 venv/
 
-# Secrets
+# Secrets & local state
 .env
 .env.*
+.telegram-offset
+.telegram-offset.*
+.telegram-runtime/
+.ia/.telegram-runtime/
+.ia/.telegram-offset*
+.workflow-agents-registry.json
+.update-check-cache.json
 
 # OS/editor
 .DS_Store

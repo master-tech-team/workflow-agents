@@ -58,3 +58,22 @@ implementations:
       env_file: null            # .env con las credenciales SMTP (no versionado), ej. ".env.smtp"
       smtp_prefix: "SMTP_"      # lee <prefix>HOST, <prefix>PORT, <prefix>USER, <prefix>PASS
       script: "tools/fixes-agent/send-release-report"
+  remote:                       # comunicación remota vía Telegram (usa /config-telegram para configurarlo guiado)
+    enabled: false
+    provider: "telegram"
+    env_file: ".env.telegram"   # .env no versionado con TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID
+    env_prefix: "TELEGRAM_"     # lee <prefix>BOT_TOKEN y <prefix>CHAT_ID (o <prefix>ALLOWED_CHAT_IDS)
+    script: ".ia/shared/fixes/scripts/telegram-bridge"
+    auto_start_daemon: true     # levanta automáticamente el proceso de escucha en segundo plano al correr /apply-implementation
+    prevent_sleep: true         # en macOS usa `caffeinate -i` para que no se duerma mientras escucha
+    ask_timeout_sec: 300        # espera síncrona en sesión activa (si vence, el daemon sigue escuchando en segundo plano)
+    include_github_url: true    # agrega botón con enlace a la rama en GitHub cuando origin apunta a GitHub
+    notify_on:                  # eventos que disparan notificación
+      - "budget"                # presupuesto de carga o tope duro de fixes alcanzado
+      - "decision"              # necesita_decision o paso manual before_fix
+      - "blocked"               # fix fallido, conflicto de merge o archivos ajenos en git
+      - "ready_to_release"      # todos los fixes completados y listos para liberar
+    allow_remote_release: false # fail-closed: producción solo desde tu compu (si true, exige escribir "LIBERAR <nombre>")
+    max_remote_sessions: 3      # tope de sesiones consecutivas aprobables desde Telegram
+    agent_command: null         # plantilla CLI para relanzar sesiones desde Telegram, ej. 'claude -p "/apply-implementation {name}"'
+

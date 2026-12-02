@@ -248,6 +248,37 @@ Configuración en `fixes-config.yaml` (ver `fixes-config.yaml.example`): `implem
 
 **Arranque del subagente, lotes y paquete de contexto**: con 142 fixes medidos, el costo de un subagente lo domina su arranque (reglas del proyecto, prompts y descubrimiento del código): la mediana fue ~124 k tokens para S, ~161 k para M y ~192 k para L, mientras que continuar un subagente ya cargado costó ~15 k por fix. Por eso `/apply-implementation` aplica en lote, en el mismo subagente, los fixes S/M consecutivos del mismo scope (hasta `subagent_batch_points`, default 4, y `subagent_batch_max_fixes`, default 3), cada uno con su propio commit; y cada implementación tiene un `context-pack.md` (máx. ~150 líneas: decisiones, rutas, contratos, validación y lo ya hecho) que los subagentes leen en vez de redescubrir el contexto. Los valores recomendados de sesión son `session_budget_points: 12` y `max_fixes_per_session: 6`.
 
+### 7. Comunicación remota vía Telegram (`/config-telegram` y `telegram-bridge`)
+Cuando no estás frente a la computadora, puedes recibir notificaciones cuando se agote el presupuesto de la sesión (`session_budget_points` / `max_fixes_per_session`), responder decisiones que detienen un fix (`necesita_decision`, pasos manuales `before_fix`) con botones o texto libre y aprobar nuevas sesiones limpias desde el celular.
+
+1. **Configuración guiada (recomendado):** ejecuta **`/config-telegram`** dentro de tu agente (o `./telegram-bridge configure --discover --send-test` en terminal). Te pedirá el token de `@BotFather`, detectará tu `chat_id` automáticamente, guardará las credenciales en `.env.telegram` (permisos `0600`, agregado a `.gitignore`), configurará `implementations.remote` en `fixes-config.yaml` y enviará un mensaje de prueba.
+2. **Escucha automática en segundo plano (sin activación manual, multi-proyecto):** al correr `/apply-implementation <nombre>` con `remote.enabled: true` y `auto_start_daemon: true` (activo por defecto), el flujo levanta automáticamente (o reutiliza si ya existe) un **daemon compartido por token de bot** en `~/.workflow-agents/telegram-daemons/<hash>/` (con `caffeinate -i` en macOS).
+   - Si corres 2 o más proyectos en paralelo usando el mismo bot, comparten un **único** proceso en escucha (cero conflictos `HTTP 409`). Cada mensaje lleva el prefijo `[proyecto · implementación]`, los botones enrutan al proyecto exacto y, si hay varias preguntas abiertas a la vez, basta hacer **Reply** al mensaje que quieres contestar.
+   - Atiende `/status` (resumen consolidado de todos los proyectos activos), `/pause [proyecto]`, `/resume [proyecto]` y `/stop`, además de botones `[▶ Iniciar siguiente sesión]` cuando se agota el presupuesto (si configuraste `agent_command`).
+   - Se detiene solo cuando todas las implementaciones registradas terminan (`released` o `canceled`), o manualmente con `./telegram-bridge daemon stop`.
+   - Por seguridad, `allow_remote_release` viene en `false` por defecto (si se activa, exige escribir literalmente `LIBERAR <nombre>`).
+
+### 8. Registro de instalaciones y avisos de nuevas versiones (`releases.json`, `check-updates`, `notify-release`)
+- **Versionado estructurado:** `releases.json` y `CHANGELOG.md` documentan la versión actual y las novedades de cada entrega.
+- **Registro automático al instalar (`packages/fixes/install.js`):**
+  - Guarda `.ia/shared/fixes/.installed-version.json` en cada proyecto destino.
+  - Mantiene el registro local de proyectos en `~/.workflow-agents/installations.json` y el registro central de instaladores en `.workflow-agents-registry.json` (gitignored, configurable con `--registry` o `WORKFLOW_AGENTS_REGISTRY`, más webhook opcional `--webhook`).
+  - Comandos útiles del instalador:
+    ```bash
+    node packages/fixes/install.js --check          # revisa si el proyecto actual tiene actualización
+    node packages/fixes/install.js --list-installs  # lista proyectos/instaladores y su versión
+    node packages/fixes/install.js --update-all     # muestra novedades y ofrece actualizar tus proyectos
+    ```
+- **Pull automático en los agentes (`/check-updates` y `check-updates`):** verifica si existe una versión nueva (local o en GitHub con caché de 24 h), muestra qué hay de nuevo y pregunta si deseas instalarla (`./check-updates --apply --git-pull`).
+- **Push a instaladores registrados (`notify-release`):**
+  ```bash
+  ./notify-release list                                                     # quién instaló y quién está desactualizado
+  ./notify-release sync-subscribers --tg-env-file .env.telegram             # registra quienes enviaron /subscribe al bot
+  ./notify-release announce --tg-env-file .env.telegram --dry-run           # previsualiza avisos con changelog
+  ./notify-release announce --tg-env-file .env.telegram --channel telegram  # envía aviso por Telegram (o email/both)
+  ```
+
+
 
 ---
 

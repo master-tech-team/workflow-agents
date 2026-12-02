@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Wrapper para listar instaladores y anunciar nuevas versiones de workflow-agents
+DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+python3 "$DIR/notify-release.py" "$@"

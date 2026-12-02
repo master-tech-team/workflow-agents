@@ -54,4 +54,12 @@ Al ejecutar cualquiera de las acciones, debes leer los prompts base en formato Y
 - **Ver Implementaciones (`/show-implementations [all|nombre]`)**: Lee y sigue las instrucciones de:
   `[.ia/shared/fixes/show-implementations-prompt.yaml](file:///.ia/shared/fixes/show-implementations-prompt.yaml)`
 
+- **Configurar Telegram (`/config-telegram`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/config-telegram-prompt.yaml](file:///.ia/shared/fixes/config-telegram-prompt.yaml)`
+  *Asistente guiado para configurar el bot de Telegram, `.env.telegram`, `fixes-config.yaml` y la auto-escucha en segundo plano.*
+
+- **Verificar Actualizaciones (`/check-updates`)**: Lee y sigue las instrucciones de:
+  `[.ia/shared/fixes/check-updates-prompt.yaml](file:///.ia/shared/fixes/check-updates-prompt.yaml)`
+  *Comprueba si hay una versión más nueva de `workflow-agents`, muestra qué hay de nuevo y pregunta si deseas actualizar.*
+
 

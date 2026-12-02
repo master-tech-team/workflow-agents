@@ -81,7 +81,55 @@ instructions: |
     siguiente sesión, donde costaría un subagente nuevo con su arranque completo. Su consumo real se
     registra igual en `workload.actual`.
 
+  ### Comunicación remota (Telegram, opcional)
+  - Activa solo cuando `fixes-config.yaml` → `implementations.remote.enabled` es `true` (se configura con
+    `/config-telegram`). Si es `false` o no existe, todo el flujo funciona igual en local sin scripts remotos.
+  - Script: `implementations.remote.script` (default `.ia/shared/fixes/scripts/telegram-bridge`), usando
+    `--env-file <env_file>` y `--env-prefix <env_prefix>` (default `TELEGRAM_`), más `--include-github-url`
+    si `include_github_url` es `true`. Nunca incluyas secretos, `.env` ni logs completos en los mensajes.
+  - **Auto-inicio del proceso de escucha (sin activación manual, multi-proyecto)**: al resolver la
+    implementación en el paso 1, si `implementations.remote.auto_start_daemon` no es `false` (default
+    `true`), ejecuta de inmediato:
+    `<script> daemon start <nombre> --config fixes-config.yaml --output-path <base>`
+    Es idempotente y **compartido por token de bot** (`~/.workflow-agents/telegram-daemons/<hash>/`): si
+    corres varios proyectos al mismo tiempo con el mismo bot, todos comparten un único proceso en escucha
+    (cero conflictos `HTTP 409`), cada aviso lleva prefijo `[<proyecto> · <implementación>]`, las
+    respuestas con botón o Reply van al proyecto exacto, `/status` muestra todas las implementaciones
+    activas, y el proceso se detiene solo cuando todas terminan (`released` o `canceled`) o con `/stop`.
+  - **Decisiones que detienen un fix** (`necesita_decision`, paso manual `before_fix`, archivos ajenos en
+    `git status` cuando `decision` está en `notify_on`):
+    1. Si el manifiesto trae un `pending_decision` con `status: resolved` para el fix actual (resuelto por
+       el proceso en segundo plano), aplícalo directamente, registra su uso y limpia
+       `pending_decision: null` en el commit del fix.
+    2. Si se requiere una decisión nueva: invoca
+       `<script> ask --implementation <nombre> --fix-hash <hash> --title "<título>" --question "<contexto y pregunta>" --option "A:<opción A>" ... --timeout <ask_timeout_sec>`
+       (incluye siempre `--option "pause:Pausar aquí"`). Con el daemon activo, el envío y la escucha pasan
+       por el daemon (cero conflictos `HTTP 409`).
+    3. Si responde (`status: answered` y distinto de `pause`): registra la decisión en `decisions`
+       (`channel: telegram`), evento `remote_decision_received`, y continúa sin detener la sesión.
+    4. Si el usuario elige `pause` o vence el timeout (código de salida 2): guarda la pregunta y opciones
+       en `pending_decision` (`status: waiting`) dentro del manifiesto, evento `remote_decision_requested`,
+       estado `blocked`, haz commit solo del manifiesto si el árbol lo permite y detente limpio (el daemon
+       en segundo plano **mantiene activos los botones** y guardará/relanzará la decisión cuando respondas).
+  - **Presupuesto agotado** (paso 6, cuando `budget` está en `notify_on`): invoca
+    `<script> notify --level budget --implementation <nombre> --title "Presupuesto agotado: <nombre>" --body "<avance, puntos consumidos/presupuesto, carga restante y siguiente fix>"`
+    (con el daemon activo y `agent_command` configurado, adjunta botones `[▶ Iniciar siguiente sesión]` y
+    `[⏸ Pausar aquí]` y sigue escuchando en segundo plano) y registra el evento `budget_notified`.
+  - **Bloqueos / fallos** (`fix_failed`, conflicto de merge, fallo de despliegue cuando `blocked` está en
+    `notify_on`): invoca `<script> notify --level error --implementation <nombre> --title "Bloqueado: <nombre>" --body "<causa resumida>"`.
+  - **Listo para release** (paso 7, cuando `ready_to_release` está en `notify_on`): invoca
+    `<script> notify --level release --implementation <nombre> --title "Lista para release: <nombre>" --body "<resumen>"`.
+    Nunca liberes a producción sin confirmación explícita; por defecto (`allow_remote_release: false`) el
+    release se confirma en la computadora.
+  - Si el script remoto falla o no existe, repórtalo como advertencia y recurre a la pregunta normal en el chat.
+
   ### 1. Resolver la implementación
+  - **Aviso ligero de versión (opcional, no bloqueante)**: si existe `.ia/shared/fixes/.installed-version.json`
+    y está disponible el script `check-updates` (en `.ia/shared/fixes/scripts/check-updates` o en
+    `source_dir` del archivo de versión), ejecútalo con `--quiet --cached`. Si reporta una versión más
+    reciente de `workflow-agents`, muestra brevemente la versión disponible y sus novedades y pregunta al
+    desarrollador si desea actualizar antes de continuar (o seguir con la versión instalada). Si no hay red
+    o no existe el script, ignóralo sin detenerte.
   - Ruta base: `output_path` o `.ia/results`.
   - Si se recibió `implementation_name`, carga su manifiesto. Si no existe, lista las implementaciones
     disponibles y termina.
@@ -94,10 +142,13 @@ instructions: |
     `ready_to_release`, úsala; si hay varias, muéstralas (como /show-implementations) y pide elegir.
   - Si su estado es `released` o `canceled`, infórmalo y termina. Excepción: con `mode: notify` y estado
     `released`, ve directo al paso 7.1 (sin tocar ramas ni fixes).
-  - Lee `fixes-config.yaml` (sección `implementations`) para `release`, los defaults de ramas,
+  - Lee `fixes-config.yaml` (sección `implementations`) para `release`, `remote`, los defaults de ramas,
     `max_fixes_per_session` (default 2), `session_budget_points` y `workload_points` (opcionales),
     `subagent_model` y `subagent_model_by_size` (opcionales), `manifest_log_max_events` (opcional),
     `subagent_batch_points` (default 4) y `subagent_batch_max_fixes` (default 3).
+  - Si `implementations.remote.enabled` es `true` y `auto_start_daemon` no es `false`, asegura el proceso
+    de escucha en segundo plano ejecutando
+    `<script> daemon start <nombre> --config fixes-config.yaml --output-path <base>`.
   - Inicia los contadores de la sesión: `aplicados_en_sesion = 0`, `puntos_en_sesion = 0`.
 
   ### 1.1 Paquete de contexto de la implementación
@@ -157,9 +208,12 @@ instructions: |
   - Antes de aplicar el candidato, comprueba el "Límite por sesión". Si no cabe, termina como indica el
     paso 6 (mensaje de límite alcanzado).
   - Si el candidato tiene un paso manual con `before_fix` igual a su hash y `status: pending`:
-    muestra la descripción del paso y pregunta al desarrollador si ya está hecho.
+    muestra la descripción del paso y pregunta al desarrollador si ya está hecho (si `remote.enabled` es
+    true y `decision` está en `notify_on`, consúltalo vía `telegram-bridge ask` con opciones
+    `done:Ya está hecho` y `pause:Aún no, pausar`).
     - Sí: márcalo `done` con `done_at` y notas, evento `manual_step_done`, y continúa.
-    - No: estado `blocked`, guarda y haz commit del manifiesto, indica qué falta y detente.
+    - No (o timeout remoto): estado `blocked`, guarda `pending_decision` si aplica, haz commit del
+      manifiesto, indica qué falta y detente.
 
   ### 5. Aplicar el fix
   - Anuncia: "Aplicando fix <orden>/<total>: <hash> — <título>".
@@ -195,8 +249,10 @@ instructions: |
     - Si devuelve `necesita_decision`: si una de las opciones es la más segura y conserva la
       funcionalidad documentada (p. ej. ampliar el alcance a archivos del mismo proyecto para cerrar un
       hueco o para que el control de seguridad funcione), decídela tú por el criterio seguridad primero,
-      regístrala en `decisions` e infórmala. Si no, pregunta al desarrollador. En ambos casos lanza un
-      subagente nuevo con el mismo encargo más la decisión tomada. Suma 1 punto a `puntos_en_sesion`.
+      regístrala en `decisions` e infórmala. Si no, pregunta al desarrollador (en modo remoto vía
+      `telegram-bridge ask` según la sección "Comunicación remota"; si vence el timeout o pide pausar,
+      guarda `pending_decision` y detente limpio sin lanzar otro subagente). Cuando haya decisión, lanza
+      un subagente nuevo con el mismo encargo más la decisión tomada. Suma 1 punto a `puntos_en_sesion`.
     - Consumo real: si la plataforma informa el uso del subagente (tokens, herramientas, duración), suma
       el de todos los subagentes lanzados para el fix y guárdalo en `fixes[].workload.actual`:
       `{subagent_tokens, tool_uses, duration_min, decision_rounds}`. Si no lo informa, deja `null`.
@@ -208,9 +264,10 @@ instructions: |
     análisis de vulnerabilidades, bitácora, evaluación de documentación funcional).
   - Si apply-fix no termina con éxito (validaciones fallidas, necesita salir de su alcance, el
     desarrollador lo detiene): marca el fix `failed` con la causa en `notes`, evento `fix_failed`,
-    estado `blocked`. No hagas commit del código a medias; deja los cambios en el árbol para que el
-    desarrollador los revise. Haz commit solo del manifiesto si el árbol lo permite sin incluir
-    código (si no, no hagas commit). Detente.
+    estado `blocked`. Si `implementations.remote.enabled` es true y `blocked` está en `notify_on`,
+    notifica el bloqueo con `telegram-bridge notify --level error`. No hagas commit del código a medias;
+    deja los cambios en el árbol para que el desarrollador los revise. Haz commit solo del manifiesto si
+    el árbol lo permite sin incluir código (si no, no hagas commit). Detente.
 
   ### 5.1 Fix de documentación derivado en el mismo subagente
   - Aplica cuando apply-fix (paso 7 de `apply-fix-prompt.yaml`) generó un fix de alineación de
@@ -278,7 +335,10 @@ instructions: |
   - Reporta el avance: "<implemented>/<total> fixes · sesión: <aplicados_en_sesion> fixes,
     <puntos_en_sesion>/<presupuesto> pts · siguiente: <hash> — <título> (<talla>, <puntos> pts)".
   - Si se alcanzó el tope duro, o el siguiente candidato ya no cabe en el presupuesto, y aún quedan
-    fixes: termina con el mensaje "Avance <implemented>/<total>. Límite de la sesión alcanzado
+    fixes: si `implementations.remote.enabled` es true y `budget` está en `notify_on`, envía el aviso de
+    presupuesto agotado con `telegram-bridge notify --level budget` (incluyendo avance, puntos consumidos,
+    sesiones restantes estimadas y siguiente fix) y registra `budget_notified`; luego termina con el
+    mensaje "Avance <implemented>/<total>. Límite de la sesión alcanzado
     (<motivo: n fixes | presupuesto de p pts>). Carga restante: <puntos pendientes> pts ≈ <sesiones>
     sesiones. Abre un chat nuevo (o usa /clear) y ejecuta `/apply-implementation <nombre>` para
     continuar." Si un fix consumió más del doble de lo típico para su talla (según `workload.actual`
@@ -308,9 +368,10 @@ instructions: |
   - Presenta el resumen del release: fixes incluidos, commits, ramas a integrar
     (`<git.branch>` → `<base_branch>` → `<production_branch>`), despliegues o pipeline, pasos manuales
     de cierre y, si `implementations.release.notify.enabled` es true, a quién se enviará el correo de
-    casos de uso al terminar (paso 7.1). Pide confirmación explícita ("Sí, liberar a producción"); esa
-    confirmación cubre también el envío del correo. Sin confirmación, termina
-    dejando `ready_to_release`.
+    casos de uso al terminar (paso 7.1). Si `implementations.remote.enabled` es true y `ready_to_release`
+    está en `notify_on`, envía el aviso con `telegram-bridge notify --level release`. Pide confirmación
+    explícita ("Sí, liberar a producción"); esa confirmación cubre también el envío del correo. Sin
+    confirmación, termina dejando `ready_to_release`.
   - Con confirmación:
     1. `git checkout <base_branch>`, `git pull --ff-only`, `git merge --no-ff <git.branch> -m "merge: implementación <nombre>"`.
        Si hay conflictos: `git merge --abort`, reporta y detente. `git push origin <base_branch>`.

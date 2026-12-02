@@ -63,5 +63,15 @@ Cuando se invocan las skills o comandos equivalentes, el agente debe leer el pro
   `[.ia/shared/fixes/show-implementations-prompt.yaml](file:///.ia/shared/fixes/show-implementations-prompt.yaml)`
 - **Ejecución**: Muestra las implementaciones con su estado y avance en fixes (ej. `5/10`). Solo lectura.
 
+### 8. `/config-telegram` (o la skill `config-telegram`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/config-telegram-prompt.yaml](file:///.ia/shared/fixes/config-telegram-prompt.yaml)`
+- **Ejecución**: Guía la configuración de Telegram (token en `.env.telegram` con `.gitignore`, detección de `chat_id`, `fixes-config.yaml` con auto-escucha y mensaje de prueba).
+
+### 9. `/check-updates` (o la skill `check-updates`)
+- **Acción**: Lee las instrucciones detalladas en:
+  `[.ia/shared/fixes/check-updates-prompt.yaml](file:///.ia/shared/fixes/check-updates-prompt.yaml)`
+- **Ejecución**: Verifica si existe una versión nueva de `workflow-agents`, muestra qué hay de nuevo y pregunta al desarrollador si desea instalarla.
+
 
 

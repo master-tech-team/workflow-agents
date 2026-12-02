@@ -60,6 +60,30 @@ release:
   notification: null                         # correo de casos de uso: {sent_at, to, cc, subject, report, result, detail}
   notes: null
 
+# Decisiones tomadas durante la implementación (por criterio seguridad primero o por el desarrollador, local o vía Telegram).
+decisions: []
+# - at: "<ISO 8601>"
+#   by: "<desarrollador | criterio-seguridad | usuario-telegram>"
+#   channel: "local"                         # local | telegram | security_default
+#   fix_hash: "<hash o null>"
+#   question: "<pregunta o ambigüedad>"
+#   decision: "<decisión tomada>"
+
+# Decisión pendiente cuando se pausa esperando respuesta remota (usado por telegram-bridge watch).
+pending_decision: null
+# id: "<req_id>"
+# asked_at: "<ISO 8601>"
+# fix_hash: "<hash o null>"
+# type: "necesita_decision"                  # necesita_decision | manual_step | git_dirty | blocked
+# question: "<pregunta concreta>"
+# options:
+#   - key: "A"
+#     label: "<opción A>"
+# status: "waiting"                          # waiting | resolved
+# answer: null
+# answered_at: null
+# answered_by: null
+
 progress:
   implemented: 0
   total: 0
@@ -68,4 +92,5 @@ log:
   - at: "<ISO 8601>"
     event: "created"                         # created | adopted_fix | branch_created | fix_implemented | fix_failed | test_cases_sent | notification_failed
                                              # | derived_fix_added | manual_step_done | blocked | released | canceled
+                                             # | remote_decision_requested | remote_decision_received | budget_notified
     detail: "<detalle>"

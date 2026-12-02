@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Wrapper para comunicación remota vía Telegram de /apply-implementation
+DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+python3 "$DIR/telegram-bridge.py" "$@"

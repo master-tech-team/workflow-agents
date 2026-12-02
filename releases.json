@@ -1,0 +1,51 @@
+{
+  "package": "workflow-agents/fixes",
+  "latest": "1.5.0",
+  "repository": "https://github.com/master-tech-team/workflow-agents",
+  "default_branch": "main",
+  "releases": [
+    {
+      "version": "1.5.0",
+      "date": "2026-12-01",
+      "title": "Comunicación remota vía Telegram y registro de instalaciones con avisos de actualización",
+      "breaking": false,
+      "highlights": [
+        "Nuevo comando `/config-telegram` y `telegram-bridge configure` para configurar de forma guiada el bot de Telegram, guardar credenciales en `.env.telegram` (0600 + `.gitignore`), detectar `chat_id` y probar la conexión.",
+        "Nuevo puente remoto `telegram-bridge` con escucha automática en segundo plano y soporte multi-proyecto (`~/.workflow-agents/telegram-daemons/<hash>/`): varios proyectos pueden compartir el mismo bot sin conflictos HTTP 409, con prefijo `[proyecto · implementación]`, enrutamiento por botón/Reply y `/status` consolidado.",
+        "Registro de instalaciones (`packages/fixes/install.js` + `.installed-version.json` + registro local/central) para saber quién instaló los agentes y en qué versión está cada proyecto.",
+        "Nuevo verificador `check-updates` y skill `/check-updates` que avisan cuando hay una nueva versión, muestran qué hay de nuevo y preguntan si deseas instalarla.",
+        "Nuevo anunciador `notify-release` para enviar novedades de una nueva versión por Telegram o correo SMTP a los instaladores desactualizados y sincronizar suscriptores vía `/subscribe`."
+      ],
+      "migration_notes": "Opcional: ejecuta `/config-telegram` en tu proyecto para configurar Telegram y activar la escucha automática en segundo plano."
+    },
+    {
+      "version": "1.4.0",
+      "date": "2026-11-27",
+      "title": "Lotes en el mismo subagente, paquete de contexto y criterio seguridad primero",
+      "breaking": false,
+      "highlights": [
+        "Lotes de fixes S/M consecutivos del mismo scope en el mismo subagente (`subagent_batch_points`, `subagent_batch_max_fixes`) y paquete `context-pack.md` para reducir consumo de tokens.",
+        "Criterio permanente 'seguridad primero' en todos los comandos y análisis obligatorio de vulnerabilidades en `/apply-fix`."
+      ]
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-11-19",
+      "title": "Presupuesto de carga por sesión y correo de casos de uso a QA",
+      "breaking": false,
+      "highlights": [
+        "Estimación de carga (`workload` S/M/L/XL) y presupuesto por sesión (`session_budget_points`, `max_fixes_per_session`).",
+        "Envío automático de casos de uso a QA vía SMTP (`send-release-report`) tras un release exitoso."
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "date": "2026-11-16",
+      "title": "Capa de implementaciones multi-fix",
+      "breaking": false,
+      "highlights": [
+        "Nuevos comandos `/generate-implementation`, `/apply-implementation` y `/show-implementations` con rama dedicada y manifiesto de avance."
+      ]
+    }
+  ]
+}

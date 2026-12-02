@@ -1,0 +1,36 @@
+name: check-updates
+description: "Verifica si existe una nueva versión de workflow-agents (Skills-Fixes), muestra qué hay de nuevo desde la versión instalada en este proyecto y pregunta al desarrollador si desea actualizar."
+inputs:
+  apply:
+    type: boolean
+    description: "Si es true, tras mostrar las novedades pide confirmación explícita para ejecutar el instalador."
+    required: false
+  ia_dir:
+    type: string
+    description: "Carpeta base de IA del proyecto. Por defecto: .ia"
+    required: false
+
+instructions: |
+  ### 1. Leer la versión instalada
+  - Lee `<ia_dir>/shared/fixes/.installed-version.json` (por defecto `.ia/shared/fixes/.installed-version.json`).
+  - Si no existe, infórmalo al desarrollador e indica que el proyecto aún no tiene metadatos de versión
+    (se crean automáticamente al ejecutar `node <ruta-workflow-agents>/packages/fixes/install.js`).
+
+  ### 2. Consultar nuevas versiones
+  - Ubica el script `check-updates` (o `check-updates.py`) en:
+    1. `<ia_dir>/shared/fixes/scripts/check-updates` (si fue copiado por el instalador), o
+    2. `<source_dir>/check-updates` (usando `source_dir` de `.installed-version.json`).
+  - Ejecuta `<check-updates> --ia-dir <ia_dir> --git-fetch --json --no-fail`.
+  - Si no existe el script ni hay red, informa qué versión está instalada y termina sin error.
+
+  ### 3. Presentar novedades y preguntar si desea instalar
+  - Si `status` es `up_to_date`: confirma brevemente que el proyecto ya está en la última versión
+    (`v<installed_version>`) y termina.
+  - Si `status` es `update_available`:
+    1. Muestra la versión instalada (`v<installed_version>`) y la última disponible (`v<latest_version>`).
+    2. Lista claramente **Qué hay de nuevo** usando `new_releases[].highlights` (y `migration_notes` si las hay).
+    3. Pregunta explícitamente al desarrollador: **"¿Quieres instalar la versión v<latest_version> ahora?"**
+    4. **Solo tras confirmación explícita del desarrollador**:
+       - Ejecuta `<check-updates> --ia-dir <ia_dir> --apply --git-pull --yes` (o el `update_command` devuelto).
+       - Verifica que `.installed-version.json` se haya actualizado a `v<latest_version>` y reporta el resultado.
+    5. Nunca actualices prompts ni archivos de `.ia/shared/` sin confirmación del desarrollador.

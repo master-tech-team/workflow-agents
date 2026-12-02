@@ -1,0 +1,86 @@
+name: config-telegram
+description: "Asistente guiado para configurar la comunicación remota vía Telegram Bot de /apply-implementation: solicita los datos necesarios, guarda credenciales en .env.telegram (excluido en .gitignore), detecta tu chat_id, actualiza fixes-config.yaml con auto-escucha y envía un mensaje de prueba."
+inputs:
+  reconfigure:
+    type: boolean
+    description: "Si es true, vuelve a pedir todos los parámetros aunque ya exista configuración."
+    required: false
+
+instructions: |
+  ### 0. Principios de seguridad
+  - **Nunca imprimas, repitas ni guardes el `TELEGRAM_BOT_TOKEN` en `fixes-config.yaml`, en commits, en
+    logs ni en tu respuesta al usuario.**
+  - Las credenciales viven exclusivamente en el archivo `.env.telegram` (permisos `0600`) y deben estar
+    protegidas en `.gitignore` antes de terminar.
+  - Por defecto `allow_remote_release` es `false` (fail-closed: liberar a producción se confirma desde
+    la computadora, salvo que el desarrollador decida explícitamente activarlo).
+
+  ### 1. Inspeccionar estado actual y ubicar `telegram-bridge`
+  - Verifica si existen `fixes-config.yaml` (sección `implementations.remote`) y `.env.telegram` (sin leer
+    ni imprimir el contenido del token; solo comprueba si el archivo existe y si ya contiene las claves
+    `TELEGRAM_BOT_TOKEN=` y `TELEGRAM_CHAT_ID=`).
+  - Ubica el script `telegram-bridge`:
+    1. `.ia/shared/fixes/scripts/telegram-bridge` (instalado por `packages/fixes/install.js`), o
+    2. `tools/fixes-agent/telegram-bridge`, o
+    3. `./telegram-bridge` en la raíz si estás en el propio repo `workflow-agents`.
+    Si no existe en el proyecto, indícale cómo instalarlo con `node <ruta-workflow-agents>/packages/fixes/install.js`.
+  - Si ya existe configuración completa y `reconfigure` no es true, pregunta al desarrollador si desea:
+    1. Probar la conexión actual (`setup --send-test` + `daemon status`).
+    2. Reconfigurar los parámetros.
+    3. Detener/reiniciar el proceso de escucha (`daemon stop` / `daemon start`).
+
+  ### 2. Solicitar los datos necesarios al desarrollador
+  Haz preguntas claras y agrupadas (no bombardees con 10 turnos). Pide solo lo que falte:
+
+  1. **Token del Bot de Telegram (`TELEGRAM_BOT_TOKEN`)**:
+     - Si aún no tiene bot, explícale en 3 pasos cómo crearlo en 1 minuto:
+       1. Abrir Telegram y buscar `@BotFather`.
+       2. Enviar `/newbot`, elegir nombre y username terminado en `bot`.
+       3. Copiar el token que entrega `@BotFather`.
+     - Por seguridad, ofrécele dos opciones:
+       - Pegar el token directamente en `.env.telegram` (creado por él o vacío como plantilla `TELEGRAM_BOT_TOKEN=`), **o**
+       - Dártelo en esta conversación para guardarlo automáticamente en `.env.telegram` (con permisos `0600`, sin mostrarlo en pantalla ni guardarlo en ningún archivo versionado).
+  2. **Tu `TELEGRAM_CHAT_ID`**:
+     - Pregunta si ya lo conoce o si prefiere **detección automática** (recomendado: solo tendrá que enviar `/start` a su bot en Telegram mientras ejecutamos `--discover`).
+  3. **Cómo quieres relanzar sesiones al agotarse el presupuesto**:
+     - Pregunta con qué CLI ejecuta `/apply-implementation` cuando quiere relanzar sesiones desde el celular:
+       - `claude -p "/apply-implementation {name}"` (Claude Code CLI — recomendado para relanzar sesiones limpias con 1 botón).
+       - Otro comando CLI personalizado.
+       - Ninguno (solo recibir alertas de presupuesto y responder decisiones en la sesión activa del IDE).
+  4. **Preferencias de operación y seguridad** (presenta los defaults recomendados para que solo confirme o ajuste):
+     - **Proceso de escucha automático al iniciar `/apply-implementation`**: `Sí` (`auto_start_daemon: true`, no requiere activación manual).
+     - **Evitar que la Mac se duerma mientras escucha**: `Sí` (`prevent_sleep: true`, usa `caffeinate -i`).
+     - **Tope de sesiones remotas consecutivas**: `3` (`max_remote_sessions: 3`).
+     - **Eventos a notificar**: presupuesto agotado, decisiones/pasos manuales, bloqueos y listo para release (`budget,decision,blocked,ready_to_release`).
+     - **Permitir release a producción desde Telegram**: `No` (`allow_remote_release: false`, recomendado; si elige `Sí`, recuérdale que siempre exigirá escribir exactamente `LIBERAR <nombre>`).
+
+  ### 3. Aplicar la configuración con `telegram-bridge configure`
+  - Si el desarrollador te dio el token en el chat, pásalo de forma segura por stdin (`--bot-token-stdin`)
+    al script para evitar dejarlo en argumentos de procesos/historial; si ya lo colocó en `.env.telegram`,
+    ejecuta `configure` sin `--bot-token`.
+  - Si eligió detección automática de `chat_id`, avísale **antes** de ejecutar el comando:
+    "Voy a esperar 90 segundos: abre tu bot en Telegram y envíale `/start` ahora."
+  - Ejecuta:
+    ```bash
+    <script> configure \
+      --env-file .env.telegram \
+      --config fixes-config.yaml \
+      --script <ruta-relativa-del-script> \
+      [--chat-id <id> | --discover --discover-timeout 90] \
+      [--agent-command '<comando>'] \
+      --max-sessions <n> \
+      --notify-on <eventos> \
+      --auto-start-daemon <true|false> \
+      --prevent-sleep <true|false> \
+      --allow-remote-release <true|false> \
+      --send-test
+    ```
+  - Verifica en la salida JSON que:
+    - `status` sea `configured`.
+    - `.env.telegram`, `.ia/.telegram-runtime/` y `.ia/.telegram-offset*` hayan quedado protegidos en `.gitignore`.
+    - `test_message_sent` sea `true`.
+
+  ### 4. Confirmación final
+  - Pregunta al desarrollador si le llegó el mensaje de prueba en Telegram.
+  - Resume en 5 líneas qué quedó configurado (bot `@username`, `chat_id`, archivo `.env.telegram` protegido en `.gitignore`, `fixes-config.yaml` actualizado y auto-escucha activada).
+  - Indícale que la próxima vez que ejecute `/apply-implementation <nombre>` el proceso de escucha se levantará automáticamente en segundo plano, y que desde Telegram podrá usar `/status`, `/pause` y `/stop`.
