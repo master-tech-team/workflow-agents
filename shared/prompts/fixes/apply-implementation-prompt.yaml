@@ -228,6 +228,15 @@ instructions: |
     es `true`, no hay otra corrección en curso para esa implementación y no se superó
     `max_redeploy_attempts` (default 2); en otro caso responde que se haga desde la computadora con
     `/apply-implementation <nombre> redeploy`. Sin daemon, el aviso sale sin botones y con ese comando.
+  - **Avance entre fixes** (pasos 5 y 6, cuando `progress` está en `notify_on`; solo con remoto activo,
+    no en sesiones locales con espejo): para que se sepa que la sesión sigue viva, avisa al empezar y al
+    cerrar cada fix con mensajes breves (1-3 líneas, sin código ni logs):
+    - Al empezar (paso 5): `<script> notify --level progress --implementation <nombre> --title "Fix <orden>/<total>: <título>" --body "Aplicando <hash> (<talla>, <puntos> pts)."`
+    - Al cerrar (paso 6, tras el push): `<script> notify --level progress --implementation <nombre> --title "Avance <implemented>/<total>: <nombre>" --body "✔ <hash> — <título> (commit <hash corto>). Sesión: <aplicados_en_sesion> fixes, <puntos_en_sesion>/<presupuesto> pts · siguiente: <hash> — <título>"`
+    Si se cerró el último fix o la sesión termina por límite, omite el aviso de cierre: lo cubren
+    "Listo para release" o "Presupuesto agotado". `progress` no cuenta como aviso de cierre de sesión
+    (el vigilante del daemon sigue detectando una sesión que muera después). Si el `notify` falla,
+    continúa sin detenerte. No registres eventos en el log del manifiesto por estos avisos.
   - **Listo para release** (paso 7, cuando `ready_to_release` está en `notify_on`): invoca
     `<script> notify --level release --implementation <nombre> --title "Lista para release: <nombre>" --body "<resumen>"`.
     Nunca liberes a producción sin confirmación explícita; por defecto (`allow_remote_release: false`) el
@@ -350,7 +359,8 @@ instructions: |
       manifiesto, indica qué falta y detente.
 
   ### 5. Aplicar el fix
-  - Anuncia: "Aplicando fix <orden>/<total>: <hash> — <título>".
+  - Anuncia: "Aplicando fix <orden>/<total>: <hash> — <título>". Con remoto activo y `progress` en
+    `notify_on`, envía también el aviso de inicio de "Avance entre fixes".
   - **Con subagentes disponibles (Claude Code u otro agente que los soporte)**: lanza UN subagente nuevo
     por fix (no reutilices uno anterior, salvo el caso del paso 5.1). Modelo: `subagent_model_by_size`
     según la talla del fix; si la talla no tiene entrada, `subagent_model`; si tampoco, el de la sesión.
@@ -468,6 +478,8 @@ instructions: |
   - Agrega la línea del fix a la sección "Hecho" de `context-pack.md` (paso 1.1) en este mismo commit.
   - Reporta el avance: "<implemented>/<total> fixes · sesión: <aplicados_en_sesion> fixes,
     <puntos_en_sesion>/<presupuesto> pts · siguiente: <hash> — <título> (<talla>, <puntos> pts)".
+    Con remoto activo y `progress` en `notify_on`, envía ese mismo avance por Telegram (aviso de cierre
+    de "Avance entre fixes") salvo que sea el último fix o la sesión termine aquí por límite.
   - Si se alcanzó el tope duro, o el siguiente candidato ya no cabe en el presupuesto, y aún quedan
     fixes: con remoto activo y `budget` en `notify_on`, envía el aviso de
     presupuesto agotado con `telegram-bridge notify --level budget` (incluyendo avance, puntos consumidos,

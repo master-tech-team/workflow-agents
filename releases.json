@@ -1,9 +1,19 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.8.0",
+  "latest": "1.8.1",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.8.1",
+      "date": "2026-12-02",
+      "title": "Avisos de avance entre fixes por Telegram",
+      "breaking": false,
+      "highlights": [
+        "Nuevo evento progress en implementations.remote.notify_on (incluido por defecto en /config-telegram): una sesión con control remoto avisa al empezar y al cerrar cada fix (⏳ Fix n/total, Avance n/total con commit y siguiente fix), para saber que sigue trabajando.",
+        "notify --level progress no cuenta como aviso de cierre: el vigilante del daemon sigue detectando una sesión que muera callada después de un avance."
+      ]
+    },
     {
       "version": "1.8.0",
       "date": "2026-12-02",

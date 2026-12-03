@@ -2,6 +2,11 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.8.1] — 2026-12-02
+### Avisos de avance entre fixes por Telegram
+- **Evento `progress`** en `implementations.remote.notify_on` (incluido en el default de `configure` / `/config-telegram`): con control remoto, `/apply-implementation` envía `notify --level progress` al empezar cada fix (`⏳ Fix <orden>/<total>: <título>`) y al cerrarlo tras el push (`Avance <n>/<total>` con commit, consumo de la sesión y siguiente fix). Se omite el de cierre en el último fix o al agotar el presupuesto (lo cubren "Listo para release" y "Presupuesto agotado"). No aplica a sesiones locales con espejo.
+- `notify --level progress` no marca la sesión como "avisó": el vigilante del daemon sigue reportando "Sesión interrumpida" si la sesión muere después de un aviso de avance.
+
 ## [1.8.0] — 2026-12-02
 ### Administración completa desde Telegram y preguntas de la compu respondibles desde los dos lados
 - **Espejo local**: con `control: local`, `remote.enabled` y `implementations.remote.local_mirror` (default `true`), cada pregunta de una sesión en la compu se hace a la vez en el chat y en Telegram. `ask --mirror-local --req-id <id>` corre en segundo plano (imprime `[ASK] req_id=…` en stderr). Gana la primera respuesta: desde Telegram, el `ask` termina con `channel: telegram`; desde el chat, `telegram-bridge request resolve <id> --answer "…"` libera al `ask`, retira los botones ("Respondida en la compu") y devuelve `already_answered` si Telegram ya había ganado. `request cancel` retira la pregunta y `request status` la consulta (para CLIs que no reactivan la sesión). Funciona con daemon y sin él (el `ask` directo revisa la resolución local entre sondeos cortos).

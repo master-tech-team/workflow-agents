@@ -78,6 +78,7 @@ LEVEL_ICONS = {
     "warn": "⚠️",
     "error": "🚨",
     "budget": "🔋",
+    "progress": "⏳",
     "decision": "⏸️",
     "release": "🚀",
     "success": "✅",
@@ -650,7 +651,9 @@ def cmd_notify(args):
         footer = f"{footer}\n{local_hint}" if footer else local_hint
     text = format_message(args.level, tagged_title, args.body, footer=footer)
     markup = build_inline_keyboard("notify", [], url=url, url_label=args.url_label)
-    if not args.dry_run:
+    # Un aviso de avance (level progress) no cuenta como aviso de cierre: si la sesión muere
+    # después de reportar un fix, el vigilante del daemon debe seguir detectándolo.
+    if not args.dry_run and args.level != "progress":
         record_session_notice(runtime_dir, project_dir, args.implementation, args.level)
 
     if args.dry_run:
@@ -4715,7 +4718,7 @@ def cmd_configure(args):
         else:
             script_path = str(Path(__file__).resolve().parent / "telegram-bridge")
 
-    notify_on = [x.strip() for x in (args.notify_on or "budget,decision,blocked,ready_to_release").split(",") if x.strip()]
+    notify_on = [x.strip() for x in (args.notify_on or "budget,decision,blocked,ready_to_release,progress").split(",") if x.strip()]
     remote_values = {
         "enabled": True,
         "provider": "telegram",
@@ -4813,7 +4816,7 @@ def main():
     p_cfg.add_argument("--max-sessions", type=int, default=3, help="Tope de sesiones remotas consecutivas.")
     p_cfg.add_argument("--max-redeploy-attempts", type=int, default=DEFAULT_MAX_REDEPLOY_ATTEMPTS, help="Tope de intentos remotos de corregir y relanzar un despliegue fallido (default 2).")
     p_cfg.add_argument("--ask-timeout", type=int, default=300, help="Segundos de espera síncrona antes de delegar al daemon.")
-    p_cfg.add_argument("--notify-on", default="budget,decision,blocked,ready_to_release", help="Eventos separados por coma.")
+    p_cfg.add_argument("--notify-on", default="budget,decision,blocked,ready_to_release,progress", help="Eventos separados por coma.")
     p_cfg.add_argument("--allow-remote-release", default="false", help="true|false (default false).")
     p_cfg.add_argument("--allow-remote-create", default="false", help="true|false (default false): permite /new <proyecto> <nombre> <descripción> desde Telegram.")
     p_cfg.add_argument("--local-mirror", default="true", help="true|false (default true): las sesiones de la compu (control: local) también envían sus preguntas y avisos a Telegram; gana la primera respuesta.")

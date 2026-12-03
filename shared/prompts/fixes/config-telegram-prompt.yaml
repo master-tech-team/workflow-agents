@@ -54,7 +54,7 @@ instructions: |
      - **Proceso de escucha automático al iniciar `/apply-implementation`**: `Sí` (`auto_start_daemon: true`, no requiere activación manual).
      - **Evitar que la Mac se duerma mientras escucha**: `Sí` (`prevent_sleep: true`, usa `caffeinate -i`).
      - **Tope de sesiones remotas consecutivas**: `3` (`max_remote_sessions: 3`).
-     - **Eventos a notificar**: presupuesto agotado, decisiones/pasos manuales, bloqueos y listo para release (`budget,decision,blocked,ready_to_release`).
+     - **Eventos a notificar**: presupuesto agotado, decisiones/pasos manuales, bloqueos, listo para release y avance de cada fix (`budget,decision,blocked,ready_to_release,progress`).
      - **Permitir release a producción desde Telegram**: `No` (`allow_remote_release: false`, recomendado; si elige `Sí`, recuérdale que siempre exigirá escribir exactamente `LIBERAR <nombre>`). Esta misma opción habilita el botón `[🛠 Corregir y relanzar]` cuando un despliegue falla tras integrar (el agente pide confirmación con el diff antes de subir la corrección).
      - **Tope de intentos remotos de corregir y relanzar un despliegue fallido**: `2` (`max_redeploy_attempts: 2`).
      - **Permitir crear implementaciones desde Telegram (`/new <proyecto> <nombre> <descripción>`)**: pregunta
