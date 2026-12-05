@@ -2,6 +2,13 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.8.3] — 2026-12-05
+### Cambios sin commit al arrancar desde Telegram: commit o pausa con botones, sin trabarse
+- `/run`, `/new` y los botones que inician sesiones (▶ Iniciar implementación, sugerencias de `/help`, presupuesto, `/answer`) ya no se rechazan cuando el árbol tiene archivos versionados con cambios sin commit. El daemon envía la lista de archivos con **[💾 Hacer commit y continuar]** y **[⏸ Pausar (lo reviso en la compu)]** y **no espera la respuesta**: los demás proyectos y comandos siguen funcionando, y la pregunta abierta no retiene el proyecto en la escucha.
+- **Commit y continuar**: commit local en la rama actual con `git add -u` (cambios y borrados de archivos versionados; nunca agrega archivos sin versionar ni hace push), mensaje `chore: guarda cambios pendientes antes de iniciar|planear <nombre>`. Después repite la acción original con todas sus validaciones. No se hace si hay una sesión viva en el proyecto; si un hook rechaza el commit, avisa el motivo y no lanza nada.
+- **Pausar**: no toca nada e indica el comando para repetir. Los botones expiran a las 24 h.
+- Corrección: el aviso "Manifiesto con YAML inválido" ya no escapa dos veces el texto.
+
 ## [1.8.2] — 2026-12-05
 ### El daemon de Telegram ya no se cae por un manifiesto con YAML inválido
 - **Causa**: el daemon revisa los `implementation.yaml` de los proyectos que escucha. Si leía uno mientras una sesión lo reescribía (o uno con un valor sin comillas que contiene `: `), PyYAML lanzaba `ParserError`/`ScannerError` en `prune_finished_projects`, el daemon terminaba ("[DAEMON] Finalizado") y Telegram quedaba sin escucha hasta el siguiente `daemon start`.

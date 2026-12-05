@@ -1993,6 +1993,18 @@ CREATE_REQUEST_MAX_AGE_SEC = 7 * 86400
 DISCOVERY_CACHE_SEC = 60
 PERSISTED_REQUEST_KINDS = (REDEPLOY_ACTION, START_IMPL_ACTION)
 
+# ── Cambios sin commit al arrancar desde Telegram (1.8.3) ──
+# /run, /new y los botones de inicio ya no se rechazan por un árbol con cambios versionados:
+# el daemon ofrece [💾 Hacer commit y continuar] / [⏸ Pausar] y sigue atendiendo lo demás
+# (no espera la respuesta). El commit es local (git add -u: nunca archivos sin versionar) y
+# después se repite la acción original con todas sus validaciones.
+DIRTY_START_KIND = "dirty_start"
+DIRTY_START_OPTIONS = [
+    ("commit", "💾 Hacer commit y continuar"),
+    ("pause", "⏸ Pausar (lo reviso en la compu)"),
+]
+DIRTY_START_TTL_SEC = 24 * 3600
+
 # ── Vigilancia de sesiones y del propio daemon (1.7.1) ──
 # - Una sesión lanzada por el daemon que termina sin haber avisado (budget, decisión, bloqueo,
 #   release) o dejando el árbol sucio se reporta a Telegram con botones para guardar lo que
@@ -2479,6 +2491,24 @@ def stash_interrupted_work(project_dir, impl_name):
     if res is None:
         return False, "git stash falló"
     return True, msg
+
+
+def commit_pending_changes(project_dir, subject, body=""):
+    """Commit LOCAL de los cambios versionados del árbol (git add -u: nunca agrega archivos
+    sin versionar ni hace push). Devuelve (ok, hash corto | motivo del fallo)."""
+    if _git(project_dir, "add", "-u", timeout=60) is None:
+        return False, "git add -u falló"
+    cmd = ["git", "-C", str(project_dir), "commit", "-m", subject] + (["-m", body] if body else [])
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180,
+                             env=agent_env(), stdin=subprocess.DEVNULL)
+    except Exception as e:
+        return False, str(e)[:300]
+    if res.returncode != 0:
+        lines = [x for x in (res.stderr or res.stdout or "").strip().splitlines() if x.strip()]
+        return False, (lines[-1] if lines else "git commit falló")[:300]
+    head = _git(project_dir, "log", "-1", "--format=%h")
+    return True, (head.stdout.strip() if head else "?")
 
 
 def local_daemon_pids(runtime_dir):
@@ -3016,12 +3046,42 @@ def cmd_daemon_run(args):
             ignore.append(str(Path(info.get("output_path") or ".ia/results") / "implementations" / impl_name / "implementation.yaml"))
         dirty = git_dirty_paths(info["project_dir"], ignore=ignore)
         if dirty is None:
-            return "No se pudo leer el estado de git del proyecto."
-        if dirty:
-            listed = "\n".join(f"• {p}" for p in dirty[:5]) + (f"\n• … y {len(dirty) - 5} más" if len(dirty) > 5 else "")
-            return (f"El árbol de trabajo tiene {len(dirty)} archivo(s) versionado(s) con cambios sin commit:\n{listed}\n"
-                    "Haz commit o descártalos en la compu y vuelve a intentarlo.")
-        return None
+            return "No se pudo leer el estado de git del proyecto.", []
+        return None, dirty
+
+    def offer_dirty_start(info, title, dirty, spec, who):
+        """Árbol con cambios sin commit: ofrece commit o pausa con botones y NO espera (1.8.3)."""
+        pname = info["name"]
+        listed = "\n".join(f"• {p}" for p in dirty[:8]) + (f"\n• … y {len(dirty) - 8} más" if len(dirty) > 8 else "")
+        branch = git_current_branch(info["project_dir"]) or "?"
+        what = "lanzar la sesión" if spec.get("action") == "run" else "planear la implementación"
+        body = (f"El árbol de trabajo de {pname} tiene {len(dirty)} archivo(s) versionado(s) con cambios sin commit:\n"
+                f"{listed}\n\n"
+                f"💾 Hacer commit y continuar: commit local en {branch} de los archivos versionados con cambios "
+                f"(sin push; los archivos nuevos sin versionar no se incluyen) y después se vuelve a {what}.\n"
+                "⏸ Pausar: no se toca nada; revísalo en la compu y repite la acción cuando quieras.")
+        req_id = secrets.token_hex(4)
+        msg_html = format_message("warn", title, body,
+                                  footer="Mientras decides, el resto de proyectos y comandos siguen funcionando.")
+        try:
+            sent = client.send_message(target_chat, msg_html, reply_markup=build_inline_keyboard(req_id, DIRTY_START_OPTIONS))
+        except Exception as e:
+            print(f"[{now_iso()}] [WARN] No se pudo ofrecer commit/pausa en {pname}: {redact(e, client.token)}", flush=True)
+            return "warn", title, (f"El árbol de trabajo tiene {len(dirty)} archivo(s) versionado(s) con cambios sin commit:\n"
+                                   f"{listed}\nHaz commit o descártalos en la compu y vuelve a intentarlo.")
+        with state_lock:
+            active_requests[req_id] = {
+                "kind": DIRTY_START_KIND, "req_id": req_id,
+                # Sin project_key: una pregunta abierta no retiene el proyecto en la escucha.
+                "project_key": "", "project_dir": info["project_dir"], "project_name": pname,
+                "implementation": spec.get("implementation", ""), "action_spec": dict(spec),
+                "msg_id": (sent or {}).get("message_id"), "html_text": msg_html,
+                "options_map": dict(DIRTY_START_OPTIONS), "created_at": time.monotonic(),
+            }
+        print(f"[{now_iso()}] [DAEMON] Cambios sin commit en {pname} al {spec.get('action')} "
+              f"{spec.get('implementation')} ({len(dirty)}): se ofrece commit/pausa a {who}.", flush=True)
+        return "deferred", title, (f"Hay {len(dirty)} archivo(s) con cambios sin commit en {pname}. "
+                                   "Elige en el mensaje con botones: 💾 commit y continuar o ⏸ pausar.")
 
     def run_implementation(info, impl_name, who, source="/run"):
         """Lanza /apply-implementation <nombre> (control remoto) tras validar todo. Devuelve (nivel, título, cuerpo)."""
@@ -3053,9 +3113,11 @@ def cmd_daemon_run(args):
         remote = info["remote"]
         if not remote.get("agent_command"):
             return "warn", title, "El proyecto no tiene implementations.remote.agent_command configurado."
-        err = check_dirty(info, impl_name)
+        err, dirty = check_dirty(info, impl_name)
         if err:
             return "warn", title, err
+        if dirty:
+            return offer_dirty_start(info, title, dirty, {"action": "run", "implementation": impl_name}, who)
         with _FileLock(runtime_dir / "daemon.lock"):
             register_project_in_daemon(runtime_dir, info["project_dir"], impl_name, remote,
                                        info.get("config") or "fixes-config.yaml", info.get("output_path") or ".ia/results")
@@ -3097,9 +3159,12 @@ def cmd_daemon_run(args):
         if cur != base:
             return "warn", title, (f"El proyecto está en la rama {cur or '?'}; la planeación remota se hace sobre la rama base {base} "
                                    "(el commit del plan va a la rama actual). Cámbiala en la compu o termina la sesión en curso.")
-        err = check_dirty(info)
+        err, dirty = check_dirty(info)
         if err:
             return "warn", title, err
+        if dirty:
+            return offer_dirty_start(info, title, dirty, {"action": "new", "implementation": impl_name,
+                                                          "description": description}, who)
         tpl = remote.get("generate_command") or derive_generate_command(remote.get("agent_command") or "")
         if not tpl:
             return "warn", title, "No hay generate_command ni un agent_command con /apply-implementation {name} del que derivarlo."
@@ -3330,6 +3395,8 @@ def cmd_daemon_run(args):
             return "success", title, ("Decisión guardada en el manifiesto. La implementación está bajo control local: "
                                       f"la aplicará la siguiente sesión en la compu, o /take {pname} {impl_name} para seguir aquí.")
         level, _, body = run_implementation(info, impl_name, who, source="/answer")
+        # "deferred" (cambios sin commit: ya salió el mensaje con botones) → se informa igual que la decisión.
+        level = "info" if level == "deferred" else level
         return ("success" if level == "success" else level), title, f"Decisión guardada en el manifiesto.\n{body}"
 
     def done_manual_step(info, impl_name, rest, who):
@@ -4070,6 +4137,48 @@ def cmd_daemon_run(args):
             )
             return
 
+        if kind == DIRTY_START_KIND:
+            who = result.get("answered_by") or "telegram"
+            spec = req_meta.get("action_spec") or {}
+            pname = req_meta.get("project_name") or ""
+            impl_t = spec.get("implementation") or ""
+
+            def close(suffix):
+                client.edit_message_text(target_chat, req_meta["msg_id"], req_meta["html_text"] + suffix,
+                                         reply_markup={"inline_keyboard": []})
+
+            again = f"/run {pname} {impl_t}" if spec.get("action") == "run" else f"/new {pname} {impl_t} <descripción>"
+            if choice != "commit":
+                close(f"\n\n⏸️ <i>Pausado: no se tocó nada. Cuando quieras, repite {html.escape(again)}</i>")
+                return
+            if time.monotonic() - float(req_meta.get("created_at") or 0) > DIRTY_START_TTL_SEC:
+                close(f"\n\n⌛ <i>Esta opción expiró (más de 24 h). Repite {html.escape(again)}</i>")
+                return
+            info = next((p for p in known_projects(force=True) if same_dir(p["project_dir"], project_dir)), None)
+            if not info:
+                close("\n\n⚠️ <i>El proyecto ya no está entre los conocidos (remote.enabled con este bot).</i>")
+                return
+            if active_sessions(runtime_dir, project_dir=info["project_dir"]):
+                close("\n\n⚠️ <i>Hay una sesión corriendo en el proyecto; no se hizo commit. Repite la acción cuando termine.</i>")
+                return
+            verb = "iniciar" if spec.get("action") == "run" else "planear"
+            ok, detail = commit_pending_changes(
+                info["project_dir"], f"chore: guarda cambios pendientes antes de {verb} {impl_t}",
+                f"Commit local confirmado desde Telegram por {who} (workflow-agents).")
+            if not ok:
+                print(f"[{now_iso()}] [WARN] Commit de cambios pendientes falló en {pname}: {detail}", flush=True)
+                close(f"\n\n⚠️ <i>No se pudo hacer el commit ({html.escape(detail)}). No se lanzó nada; revísalo en la compu.</i>")
+                return
+            print(f"[{now_iso()}] [DAEMON] Commit de cambios pendientes en {pname} por {who}: {detail}", flush=True)
+            close(f"\n\n💾 <i>Commit {html.escape(detail)} hecho en local (sin push). Continuando…</i>")
+            if spec.get("action") == "run":
+                level, title, body = run_implementation(info, impl_t, who, source="botón commit")
+            else:
+                level, title, body = new_implementation(info, impl_t, spec.get("description") or "", who)
+            if level != "deferred":
+                client.send_message(target_chat, format_message(level, title, body))
+            return
+
         if kind in (START_IMPL_ACTION, SUGGEST_KIND):
             who = result.get("answered_by") or "telegram"
             if kind == START_IMPL_ACTION:
@@ -4092,7 +4201,8 @@ def cmd_daemon_run(args):
             else:
                 level, title, body = run_implementation(info, target_impl, who, source="botón")
             client.edit_message_text(target_chat, req_meta["msg_id"], req_meta["html_text"], reply_markup={"inline_keyboard": []})
-            client.send_message(target_chat, format_message(level, title, body))
+            if level != "deferred":
+                client.send_message(target_chat, format_message(level, title, body))
             return
 
         # kind == "ask"
@@ -4337,7 +4447,7 @@ def cmd_daemon_run(args):
         with state_lock:
             # Un botón de redeploy pendiente no retiene un proyecto ya liberado/cancelado.
             busy_keys = {r.get("project_key") for r in active_requests.values()
-                         if r.get("kind") not in PERSISTED_REQUEST_KINDS + (SUGGEST_KIND,)}
+                         if r.get("kind") not in PERSISTED_REQUEST_KINDS + (SUGGEST_KIND, DIRTY_START_KIND)}
         removed = []
         with _FileLock(runtime_dir / "daemon.lock"):
             projects = load_projects_registry(runtime_dir)
@@ -4525,7 +4635,8 @@ def cmd_daemon_run(args):
                                     "cancel": lambda: cancel_prompt(info, parts[1], who),
                                 }[cmd_name]
                                 level, title, body = handler()
-                                client.send_message(chat_id, format_message(level, title, body))
+                                if level != "deferred":  # ya se envió el mensaje con botones
+                                    client.send_message(chat_id, format_message(level, title, body))
                                 continue
 
                             if text.startswith("CANCELAR "):
@@ -4686,7 +4797,7 @@ def cmd_daemon_run(args):
                         if isinstance(e, YamlUnreadableError):
                             try:
                                 client.send_message(target_chat, format_message(
-                                    "warn", "Manifiesto con YAML inválido", html.escape(str(e))))
+                                    "warn", "Manifiesto con YAML inválido", str(e)))
                             except Exception:
                                 pass
             except Exception as e:

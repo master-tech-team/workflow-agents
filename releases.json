@@ -1,9 +1,19 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.8.2",
+  "latest": "1.8.3",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.8.3",
+      "date": "2026-12-05",
+      "title": "Cambios sin commit al arrancar desde Telegram: commit o pausa con botones, sin trabarse",
+      "breaking": false,
+      "highlights": [
+        "/run, /new y los botones de inicio ya no se rechazan por cambios sin commit: Telegram muestra los archivos con [💾 Hacer commit y continuar] y [⏸ Pausar], y el daemon sigue atendiendo lo demás mientras decides.",
+        "El commit es local (git add -u: solo archivos versionados, sin push) y después se repite la acción con todas sus validaciones; si hay una sesión viva o un hook lo rechaza, no se lanza nada y se avisa el motivo."
+      ]
+    },
     {
       "version": "1.8.2",
       "date": "2026-12-05",
