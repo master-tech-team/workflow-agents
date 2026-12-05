@@ -1,9 +1,20 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.8.1",
+  "latest": "1.8.2",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.8.2",
+      "date": "2026-12-05",
+      "title": "El daemon de Telegram ya no se cae por un manifiesto con YAML inválido",
+      "breaking": false,
+      "highlights": [
+        "Un implementation.yaml a medio escribir por una sesión o con un valor sin comillas que contiene ': ' tumbaba el daemon compartido (Telegram dejaba de responder). Ahora la lectura nunca lanza: relee unos instantes, autocorrige los daños reconocibles y si no, usa el parser ligero.",
+        "La reparación se guarda en disco solo si el archivo está quieto (≥ 10 s) y nadie lo cambió mientras tanto; el original queda respaldado en ~/.workflow-agents/yaml-backups/.",
+        "Las acciones que editan el manifiesto no lo reescriben si no se pudo reparar y avisan por Telegram; el bucle del daemon registra cualquier error de una vuelta y sigue escuchando."
+      ]
+    },
     {
       "version": "1.8.1",
       "date": "2026-12-02",

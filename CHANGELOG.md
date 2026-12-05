@@ -2,6 +2,14 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.8.2] — 2026-12-05
+### El daemon de Telegram ya no se cae por un manifiesto con YAML inválido
+- **Causa**: el daemon revisa los `implementation.yaml` de los proyectos que escucha. Si leía uno mientras una sesión lo reescribía (o uno con un valor sin comillas que contiene `: `), PyYAML lanzaba `ParserError`/`ScannerError` en `prune_finished_projects`, el daemon terminaba ("[DAEMON] Finalizado") y Telegram quedaba sin escucha hasta el siguiente `daemon start`.
+- **Lectura tolerante** (`load_yaml_file`): nunca lanza. Relee hasta 4 veces (0,5 s entre intentos) para esperar a que termine una escritura en curso; si sigue inválido, **autocorrige** los daños reconocibles (valor plano con `: ` → se encomilla, incluidas sus líneas de continuación; tabuladores de sangría; bytes nulos/BOM) y, si no puede, usa el parser ligero y lo avisa una sola vez en `daemon.log` (`[YAML]`).
+- **Reparación en disco segura**: solo se guarda si el archivo lleva ≥ 10 s sin cambios y nadie lo modificó durante la reparación (escritura atómica). El original queda en `~/.workflow-agents/yaml-backups/` (fuera del repo).
+- **Lectura-modificación-escritura** (`/answer`, `/take`, `/local`, `/done`, `/cancel`, decisiones, `session control`, `configure`): usan la misma lectura con reparación y, si el archivo no se puede reparar, no lo tocan (nunca se reescribe con datos vacíos) y avisan por Telegram "Manifiesto con YAML inválido".
+- **Bucle del daemon protegido**: cualquier error inesperado de una vuelta se registra como `[WARN] Error en el bucle del daemon (se reintenta)` y el daemon sigue escuchando.
+
 ## [1.8.1] — 2026-12-02
 ### Avisos de avance entre fixes por Telegram
 - **Evento `progress`** en `implementations.remote.notify_on` (incluido en el default de `configure` / `/config-telegram`): con control remoto, `/apply-implementation` envía `notify --level progress` al empezar cada fix (`⏳ Fix <orden>/<total>: <título>`) y al cerrarlo tras el push (`Avance <n>/<total>` con commit, consumo de la sesión y siguiente fix). Se omite el de cierre en el último fix o al agotar el presupuesto (lo cubren "Listo para release" y "Presupuesto agotado"). No aplica a sesiones locales con espejo.
