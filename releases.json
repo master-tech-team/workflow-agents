@@ -1,9 +1,19 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.8.3",
+  "latest": "1.9.0",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.9.0",
+      "date": "2026-12-05",
+      "title": "Petición libre desde Telegram (/exec) y supervisor que mantiene viva la escucha",
+      "breaking": false,
+      "highlights": [
+        "/exec [proyecto] <petición> ejecuta cualquier pedido con el agente del proyecto para destrabar una situación y te devuelve su resumen; /execs y /exec_stop para verlas y detenerlas. Se activa por proyecto con allow_remote_exec: true.",
+        "telegram-bridge supervise install deja un LaunchAgent que cada minuto relanza la escucha si se cayó o se colgó (latido > 5 min) y te avisa por Telegram; /restart la reinicia desde el celular."
+      ]
+    },
     {
       "version": "1.8.3",
       "date": "2026-12-05",

@@ -109,6 +109,12 @@ instructions: |
     `<script> daemon start --config fixes-config.yaml` (sin nombre; mientras algún proyecto tenga
     `allow_remote_create: true` no se cierra al terminar las implementaciones, solo por `--idle-timeout`,
     default 24 h; `--idle-timeout 0` lo deja indefinido).
+  - Para mantener la escucha siempre disponible (macOS), ofrece instalar el supervisor:
+    `<script> supervise install --config fixes-config.yaml` (LaunchAgent que cada 60 s la relanza si se cayó
+    o se colgó y avisa por Telegram; `/restart` la reinicia desde el celular y `/stop` pausa el supervisor).
+  - Petición libre: con `implementations.remote.allow_remote_exec: true` (default `false`, fail-closed, solo si
+    el desarrollador lo pide), `/exec [proyecto] <petición>` ejecuta cualquier pedido con el agente del proyecto
+    y devuelve su resumen (`/execs`, `/exec_stop`).
   - Recuérdale el canal de control: lo que se inicia desde Telegram se administra allí y lo que se inicia
     en la compu, en la compu; se transfiere con `/take <proyecto> <nombre>`, `/local <proyecto> <nombre>` o
     `/apply-implementation <nombre> control-local`. Con espejo local activo, las preguntas de una sesión en

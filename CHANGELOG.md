@@ -2,6 +2,13 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.9.0] — 2026-12-05
+### Petición libre desde Telegram (/exec) y supervisor que mantiene viva la escucha
+- **`/exec [proyecto] <petición…>`** (alias `/libre`): ejecuta cualquier pedido con el agente CLI del proyecto (derivado de `agent_command`, o `exec_command` con `{prompt}`) para destrabar una situación, y envía a Telegram su resumen final. `/execs` lista las en curso y recientes; `/exec_stop [id]` detiene una y envía su salida parcial. Fail-closed con `implementations.remote.allow_remote_exec: true`; sin shell; tope `exec_timeout_min` (default 60); máximo 2 en paralelo; archivos `0600` en `exec/` del runtime dir. Sobreviven a un reinicio de la escucha: al volver, recoge su resultado.
+- **Supervisor `telegram-bridge supervise install|uninstall|status|tick`**: LaunchAgent de launchd que cada 60 s relanza la escucha si se cayó o si su latido lleva > 5 min sin actualizarse (proceso colgado), y avisa por Telegram cuando fue una caída o un cuelgue. Reemplaza al LaunchAgent manual que solo corría `daemon start` cada 5 min.
+- **`/restart`** reinicia la escucha (la relanza el supervisor); **`/stop`** ahora deja el supervisor en pausa hasta un `daemon start` explícito en la compu.
+- La escucha no se cierra sola mientras algún proyecto tenga `allow_remote_exec: true` o haya peticiones libres en curso.
+
 ## [1.8.3] — 2026-12-05
 ### Cambios sin commit al arrancar desde Telegram: commit o pausa con botones, sin trabarse
 - `/run`, `/new` y los botones que inician sesiones (▶ Iniciar implementación, sugerencias de `/help`, presupuesto, `/answer`) ya no se rechazan cuando el árbol tiene archivos versionados con cambios sin commit. El daemon envía la lista de archivos con **[💾 Hacer commit y continuar]** y **[⏸ Pausar (lo reviso en la compu)]** y **no espera la respuesta**: los demás proyectos y comandos siguen funcionando, y la pregunta abierta no retiene el proyecto en la escucha.

@@ -88,4 +88,8 @@ implementations:
                                 # se transfiere con /take, /local o /apply-implementation <nombre> control-local
     local_mirror: true          # las sesiones de la compu (control: local) también envían preguntas y avisos a Telegram;
                                 # se responde desde cualquiera de los dos lados y gana la primera respuesta
+    allow_remote_exec: false    # fail-closed: si true, /exec [proyecto] <petición libre> en Telegram ejecuta el agente aquí con ese texto
+                                # (sin shell, máx. 2 en paralelo) y devuelve su resumen; /execs lista y /exec_stop detiene
+    exec_timeout_min: 60        # tope de minutos por petición libre (1–720)
+    exec_command: null          # plantilla para /exec con {prompt}; default: agent_command reemplazando el argumento de -p
 

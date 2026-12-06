@@ -13,7 +13,10 @@ Permite:
   - daemon : escucha compartida por token. Comandos: /help (con sugerencias), /projects,
              /status, /info, /pending, /answer, /new <proyecto> <nombre> <descripción>
              (planifica vía /generate-implementation), /run, /done, /kill, /take, /local,
-             /release (→ LIBERAR), /redeploy, /cancel (→ CANCELAR), /pause, /resume, /stop.
+             /release (→ LIBERAR), /redeploy, /cancel (→ CANCELAR), /exec (petición libre),
+             /execs, /exec_stop, /pause, /resume, /restart, /stop.
+  - supervise: install|uninstall|status|tick. LaunchAgent (launchd) que cada 60 s relanza la
+             escucha si se cayó o si su latido (heartbeat) lleva > 5 min sin actualizarse.
   - session: marcadores de sesión local y canal de control (`control: remote|local`).
   - watch  : orquestador local que ejecuta sesiones CLI de /apply-implementation,
              responde decisiones sin timeouts cortos y permite aprobar nuevas
@@ -35,6 +38,9 @@ Seguridad:
     permiten una sola sesión por árbol de trabajo. Las implementaciones con control local
     no se lanzan ni liberan desde Telegram (transferencia explícita con /take), pero sus
     preguntas sí llegan y se responden desde cualquiera de los dos lados.
+  - /exec (petición libre) es fail-closed: exige allow_remote_exec=true en el proyecto, solo
+    responde al chat autorizado, lanza el agente sin shell (la petición es un argumento), con
+    tope de tiempo (exec_timeout_min, default 60), máximo 2 en paralelo y salida en archivos 0600.
   - /cancel exige el texto exacto "CANCELAR <nombre>" en 5 min; /kill solo detiene sesiones
     lanzadas por el daemon (nunca una sesión de la compu); /done, /answer (sin pregunta
     abierta), /local y /cancel no editan el manifiesto si hay una sesión viva de esa
@@ -2042,6 +2048,33 @@ ANSWER_RECORD_MAX_AGE_SEC = 2 * 86400
 REQ_ID_RE = re.compile(r"^[A-Za-z0-9]{4,16}$")
 MANUAL_STEP_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_ANSWER_LEN = 1500
+# Petición libre (/exec, 1.9.0): ejecuta un pedido arbitrario del desarrollador con el agente CLI
+# del proyecto para destrabar una situación. Fail-closed: requiere remote.allow_remote_exec: true.
+EXEC_DIR = "exec"
+EXEC_ID_RE = re.compile(r"^[a-f0-9]{6}$")
+MAX_EXEC_REQUEST = 3500
+DEFAULT_EXEC_TIMEOUT_MIN = 60
+MAX_EXEC_TIMEOUT_MIN = 720
+MAX_EXEC_CONCURRENT = 2
+EXEC_RESULT_TAIL = 3000
+EXEC_KEEP_SEC = 7 * 86400
+EXEC_KILL_GRACE_SEC = 20
+EXEC_PREAMBLE = (
+    "Petición libre del desarrollador enviada desde Telegram (/exec) para destrabar una situación en este "
+    "proyecto. Ejecútala con tu criterio respetando las reglas del proyecto (CLAUDE.md). No hay nadie en la "
+    "terminal: si necesitas una decisión imprescindible, pregúntala con el puente de Telegram "
+    "(`{script} ask --env-file {env_file} --title \"…\" --question \"…\" --option clave:Etiqueta`). "
+    "Tu última respuesta se reenvía tal cual a Telegram: que sea un resumen breve (máx. 20 líneas) de lo que "
+    "hiciste y el resultado.\n\nPetición:\n"
+)
+# Supervisor (1.9.0): un LaunchAgent de launchd corre `supervise tick` cada minuto y relanza la
+# escucha si se cayó o si dejó de latir (heartbeat sin actualizar = proceso colgado).
+HEARTBEAT_FILE = "heartbeat"
+SUPERVISOR_PAUSE_FILE = "supervisor-paused"
+SUPERVISOR_LABEL = "com.workflow-agents.telegram-daemon"
+SUPERVISOR_INTERVAL_SEC = 60
+HEARTBEAT_STALE_SEC = 300
+SUPERVISOR_LOG_MAX_BYTES = 1024 * 1024
 LOCAL_BUDGET_OPTIONS = [
     ("take_run", "📲 Pasar a Telegram y continuar"),
     ("local", "🖥 Sigo en la compu"),
@@ -2078,9 +2111,13 @@ BOT_COMMANDS = [
     ("release", "<proyecto> <nombre> · prepara el release (pide LIBERAR)"),
     ("redeploy", "<proyecto> <nombre> · corrige y relanza un despliegue fallido"),
     ("cancel", "<proyecto> <nombre> · cancela la implementación (pide CANCELAR)"),
+    ("exec", "[proyecto] <petición libre> · ejecuta cualquier pedido para destrabar algo"),
+    ("execs", "Peticiones libres en curso y recientes"),
+    ("exec_stop", "[id] · detiene una petición libre en curso"),
     ("pause", "[proyecto] · pausa relanzamientos"),
     ("resume", "[proyecto] · retira la pausa"),
-    ("stop", "Detiene el proceso de escucha"),
+    ("restart", "Reinicia la escucha (el supervisor la relanza en ≤1 min)"),
+    ("stop", "Detiene la escucha y el supervisor no la relanza"),
 ]
 
 
@@ -2598,6 +2635,40 @@ def build_template_argv(template, **subs):
     return out
 
 
+def exec_argv_for(remote, prompt):
+    """argv (sin shell) del agente para una petición libre. Usa remote.exec_command con {prompt}
+    o deriva de agent_command reemplazando el argumento de -p/--print. [] si no se puede."""
+    tpl = (remote.get("exec_command") or "").strip()
+    if tpl:
+        return build_template_argv(tpl, prompt=prompt) if "{prompt}" in tpl else []
+    try:
+        argv = shlex.split(remote.get("agent_command") or "")
+    except ValueError:
+        return []
+    for i, a in enumerate(argv[:-1]):
+        if a in ("-p", "--print"):
+            argv = argv[:i + 1] + [prompt] + argv[i + 2:]
+            break
+    else:
+        return []
+    resolved = resolve_executable(argv[0])
+    if resolved:
+        argv[0] = resolved
+    return argv
+
+
+def supervisor_plist_path():
+    return Path.home() / "Library" / "LaunchAgents" / f"{SUPERVISOR_LABEL}.plist"
+
+
+def heartbeat_age(runtime_dir):
+    """Segundos desde el último latido del daemon (None si nunca latió)."""
+    try:
+        return max(0.0, time.time() - (Path(runtime_dir) / HEARTBEAT_FILE).stat().st_mtime)
+    except OSError:
+        return None
+
+
 def list_project_implementations(info, statuses=ACTIVE_STATUSES, limit=20):
     """[(nombre, manifiesto)] de las implementaciones del proyecto con esos estados."""
     base = Path(info["project_dir"]) / (info.get("output_path") or ".ia/results") / "implementations"
@@ -2727,6 +2798,9 @@ def cmd_daemon(args):
         return
 
     runtime_dir.mkdir(parents=True, exist_ok=True)
+    if not getattr(args, "from_supervisor", False):
+        # Un arranque explícito (compu o prompts) retira la pausa que deja /stop al supervisor.
+        (runtime_dir / SUPERVISOR_PAUSE_FILE).unlink(missing_ok=True)
     # Proyecto conocido para /projects, /new y /run aunque no tenga implementación activa.
     register_known_project(runtime_dir, project_dir, args.config, args.output_path, token)
     with _FileLock(runtime_dir / "daemon.lock"):
@@ -3032,6 +3106,9 @@ def cmd_daemon_run(args):
 
     def remote_create_enabled_anywhere():
         return any(p["remote"].get("allow_remote_create") is True for p in known_projects())
+
+    def remote_exec_enabled_anywhere():
+        return any(p["remote"].get("allow_remote_exec") is True for p in known_projects())
 
     def esc(x):
         return html.escape(str(x))
@@ -3448,6 +3525,231 @@ def cmd_daemon_run(args):
                                   "\"Sesión interrumpida\" con opciones para guardar lo hecho en un stash y relanzar.\n"
                                   f"Para retomar: /resume {pname} y /run {pname} {impl_name}")
 
+    exec_dir = runtime_dir / EXEC_DIR
+    exec_procs = {}  # id -> Popen de este daemon (para recoger el proceso al terminar)
+
+    def exec_paths(eid):
+        return exec_dir / f"{eid}.json", exec_dir / f"{eid}.log", exec_dir / f"{eid}.exit"
+
+    def list_exec_metas():
+        out = []
+        if not exec_dir.is_dir():
+            return out
+        for p in exec_dir.glob("*.json"):
+            try:
+                m = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if isinstance(m, dict) and EXEC_ID_RE.match(str(m.get("id", ""))):
+                out.append(m)
+        out.sort(key=lambda m: m.get("started_ts") or 0)
+        return out
+
+    def running_execs():
+        return [m for m in list_exec_metas() if m.get("status") == "running"]
+
+    def save_exec_meta(meta):
+        path = exec_paths(meta["id"])[0]
+        _atomic_write_json(path, meta)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+    def exec_request(info, request, who, chat_id):
+        """Lanza una petición libre con el agente CLI del proyecto. Devuelve (nivel, título, cuerpo)."""
+        pname = info["name"]
+        title = format_project_title("Petición libre", pname)
+        remote = info["remote"]
+        if remote.get("allow_remote_exec") is not True:
+            return "warn", title, ("La ejecución libre está desactivada en este proyecto "
+                                   "(implementations.remote.allow_remote_exec: false). Actívala en fixes-config.yaml en la compu.")
+        request = (request or "").strip()
+        if not request:
+            return "info", "Uso de /exec", "/exec [proyecto] <petición libre…>"
+        if len(request) > MAX_EXEC_REQUEST:
+            return "warn", title, f"La petición excede {MAX_EXEC_REQUEST} caracteres ({len(request)})."
+        run = running_execs()
+        if len(run) >= MAX_EXEC_CONCURRENT:
+            ids = ", ".join(f"{m['id']} ({m.get('project_name')})" for m in run)
+            return "info", title, f"Ya hay {len(run)} peticiones libres en curso: {ids}. Detén una con /exec_stop <id> o espera su resultado."
+        prompt = EXEC_PREAMBLE.format(script=remote.get("script") or ".ia/shared/fixes/scripts/telegram-bridge",
+                                      env_file=remote.get("env_file") or ".env.telegram") + request
+        argv = exec_argv_for(remote, prompt)
+        if not argv or not resolve_executable(argv[0]):
+            return "warn", title, ("No se pudo armar el comando: configura implementations.remote.exec_command con {prompt} "
+                                   "o un agent_command con -p cuyo ejecutable exista.")
+        eid = secrets.token_hex(3)
+        exec_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(exec_dir, 0o700)
+        except OSError:
+            pass
+        meta_path, log_path, exit_path = exec_paths(eid)
+        timeout_min = min(max(_int_or(remote.get("exec_timeout_min"), DEFAULT_EXEC_TIMEOUT_MIN), 1), MAX_EXEC_TIMEOUT_MIN)
+        # sh solo envuelve para guardar el código de salida; la petición viaja como argumento, nunca se interpreta.
+        wrapped = ["/bin/sh", "-c", 'out="$1"; shift; "$@"; echo $? > "$out"', "wa-exec", str(exit_path)] + argv
+        env = agent_env()
+        env[CHANNEL_ENV] = "telegram"
+        env.pop(REQUEST_FILE_ENV, None)
+        env["WORKFLOW_AGENTS_EXEC_ID"] = eid
+        try:
+            fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                proc = subprocess.Popen(wrapped, cwd=info["project_dir"], env=env, stdin=subprocess.DEVNULL,
+                                        stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+        except Exception as e:
+            print(f"[{now_iso()}] [ERROR] Falló al lanzar /exec {eid}: {redact(e, client.token)}", flush=True)
+            return "error", title, "No se pudo lanzar la petición (ver log del daemon)."
+        exec_procs[eid] = proc
+        save_exec_meta({
+            "id": eid, "status": "running", "project_name": pname, "project_dir": info["project_dir"],
+            "pid": proc.pid, "started_at": now_iso(), "started_ts": time.time(), "timeout_min": timeout_min,
+            "requested_by": who, "chat_id": chat_id, "request_preview": request[:300], "request_len": len(request),
+        })
+        print(f"[{now_iso()}] [DAEMON] /exec {eid} por {who}: {pname} (pid {proc.pid}, {len(request)} caracteres)", flush=True)
+        busy = active_sessions(runtime_dir, project_dir=info["project_dir"])
+        note = (f"\n⚠️ Ojo: hay otra sesión corriendo en {pname} ({describe_session(busy[0])}); ambas comparten el árbol de trabajo."
+                if busy else "")
+        return "success", title, (
+            f"🧰 Petición {eid} lanzada ({len(request)} caracteres, tope {timeout_min} min). "
+            f"Te envío aquí el resultado al terminar.\nDetener: /exec_stop {eid} · Ver en curso: /execs{note}"
+        )
+
+    def finish_exec(meta, status, code=None):
+        meta.update({"status": status, "exit_code": code, "finished_at": now_iso()})
+        save_exec_meta(meta)
+        _, log_path, _ = exec_paths(meta["id"])
+        try:
+            raw = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            raw = ""
+        raw = redact(raw.strip(), client.token)
+        tail = raw[-EXEC_RESULT_TAIL:]
+        if len(raw) > len(tail):
+            tail = "[…]\n" + tail
+        mins = int((time.time() - (meta.get("started_ts") or time.time())) // 60)
+        if status == "done" and code == 0:
+            level, head = "success", "terminada"
+        elif status == "done":
+            level, head = "error", f"terminó con código {code}"
+        elif status == "timeout":
+            level, head = "warn", f"detenida por tope de {meta.get('timeout_min')} min"
+        elif status == "stopped":
+            level, head = "warn", "detenida con /exec_stop"
+        else:
+            level, head = "error", "el proceso terminó sin reportar código (¿reinicio de la compu?)"
+        icon = LEVEL_ICONS.get(level, "ℹ️")
+        text = (f"{icon} <b>[{esc(meta.get('project_name'))}] Petición libre {esc(meta['id'])}: {esc(head)}</b> ({mins} min)\n\n"
+                f"<i>Petición:</i> {esc(str(meta.get('request_preview') or '')[:200])}\n\n"
+                f"<pre>{esc(tail) if tail else '(sin salida)'}</pre>")
+        print(f"[{now_iso()}] [DAEMON] /exec {meta['id']} finalizada: {status} (código {code}).", flush=True)
+        try:
+            client.send_message(meta.get("chat_id") or target_chat, text)
+        except Exception as e:
+            print(f"[{now_iso()}] [WARN] No se pudo enviar el resultado de /exec {meta['id']}: {redact(e, client.token)}", flush=True)
+
+    def exec_pid_is_ours(pid):
+        """Tras reiniciar el daemon: el pid sigue vivo Y es el envoltorio wa-exec (no un pid reutilizado)."""
+        pid = _int_or(pid, 0)
+        if pid <= 0 or not _pid_alive(pid):
+            return False
+        try:
+            out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+        except Exception:
+            return True
+        return "wa-exec" in out
+
+    def signal_exec(meta, sig):
+        pid = _int_or(meta.get("pid"), 0)
+        if pid <= 0:
+            return False
+        if meta["id"] not in exec_procs and not exec_pid_is_ours(pid):
+            return False
+        try:
+            os.killpg(pid, sig)
+            return True
+        except OSError:
+            try:
+                os.kill(pid, sig)
+                return True
+            except OSError:
+                return False
+
+    def check_execs():
+        """Recoge peticiones libres terminadas, aplica el tope de tiempo y limpia las viejas."""
+        now_ts = time.time()
+        for meta in list_exec_metas():
+            eid = meta["id"]
+            meta_path, log_path, exit_path = exec_paths(eid)
+            if meta.get("status") != "running":
+                if now_ts - (meta.get("started_ts") or now_ts) > EXEC_KEEP_SEC:
+                    for p in (meta_path, log_path, exit_path):
+                        p.unlink(missing_ok=True)
+                continue
+            proc = exec_procs.get(eid)
+            alive = (proc.poll() is None) if proc is not None else exec_pid_is_ours(meta.get("pid"))
+            if exit_path.exists() and (proc is None or not alive):
+                try:
+                    code = int(exit_path.read_text(encoding="utf-8").strip() or "1")
+                except (OSError, ValueError):
+                    code = 1
+                exec_procs.pop(eid, None)
+                finish_exec(meta, "done", code)
+                continue
+            stop = meta.get("stop_requested")
+            if not alive:
+                exec_procs.pop(eid, None)
+                finish_exec(meta, {"user": "stopped", "timeout": "timeout"}.get(stop, "lost"))
+                continue
+            if stop:
+                if now_ts - (meta.get("stop_ts") or now_ts) > EXEC_KILL_GRACE_SEC:
+                    signal_exec(meta, signal.SIGKILL)
+                continue
+            if now_ts - (meta.get("started_ts") or now_ts) > (meta.get("timeout_min") or DEFAULT_EXEC_TIMEOUT_MIN) * 60:
+                meta.update({"stop_requested": "timeout", "stop_ts": now_ts})
+                save_exec_meta(meta)
+                signal_exec(meta, signal.SIGTERM)
+                print(f"[{now_iso()}] [DAEMON] /exec {eid} excedió su tope; SIGTERM enviado.", flush=True)
+
+    def stop_exec(eid, who):
+        title = "Detener petición libre"
+        run = running_execs()
+        if not run:
+            return "info", title, "No hay peticiones libres en curso."
+        if not eid:
+            if len(run) > 1:
+                return "info", title, "Hay varias en curso; indica cuál: " + ", ".join(
+                    f"/exec_stop {m['id']} ({m.get('project_name')})" for m in run)
+            eid = run[0]["id"]
+        meta = next((m for m in run if m["id"] == eid), None)
+        if not meta:
+            return "warn", title, f"No hay ninguna petición libre en curso con id {eid}. Usa /execs."
+        meta.update({"stop_requested": "user", "stop_ts": time.time()})
+        save_exec_meta(meta)
+        sent = signal_exec(meta, signal.SIGTERM)
+        print(f"[{now_iso()}] [DAEMON] /exec_stop {eid} por {who} (señal {'enviada' if sent else 'no entregada'}).", flush=True)
+        return "success", title, f"🛑 Señal de detención enviada a {eid}; en unos segundos llega aquí su salida parcial."
+
+    def format_execs():
+        metas = list_exec_metas()
+        run = [m for m in metas if m.get("status") == "running"]
+        done = [m for m in metas if m.get("status") != "running"][-5:]
+        blocks = [f"🧰 <b>Peticiones libres</b> (en curso: {len(run)})"]
+        for m in run:
+            mins = int((time.time() - (m.get("started_ts") or time.time())) // 60)
+            blocks.append(f"⏳ <code>{esc(m['id'])}</code> · {esc(m.get('project_name'))} · {mins}/{esc(m.get('timeout_min'))} min\n"
+                          f"<i>{esc(str(m.get('request_preview') or '')[:160])}</i>\n<code>/exec_stop {esc(m['id'])}</code>")
+        if done:
+            blocks.append("<b>Recientes</b>")
+            for m in reversed(done):
+                blocks.append(f"• <code>{esc(m['id'])}</code> · {esc(m.get('project_name'))} · {esc(m.get('status'))}"
+                              f"{'' if m.get('exit_code') is None else ' (código ' + esc(m.get('exit_code')) + ')'} · "
+                              f"{esc(m.get('finished_at') or '')}\n<i>{esc(str(m.get('request_preview') or '')[:120])}</i>")
+        if not run and not done:
+            blocks.append("<i>No hay peticiones libres registradas.</i> Uso: <code>/exec [proyecto] petición…</code>")
+        return blocks
+
     def local_implementation(info, impl_name, who):
         pname = info["name"]
         title = format_project_title(f"Control de {impl_name}", pname, impl_name)
@@ -3600,9 +3902,13 @@ def cmd_daemon_run(args):
         ("/release &lt;proyecto&gt; &lt;nombre&gt;", "valida y prepara el release; se confirma con LIBERAR &lt;nombre&gt;"),
         ("/redeploy &lt;proyecto&gt; &lt;nombre&gt;", "corrige y relanza un despliegue fallido (requiere allow_remote_release)"),
         ("/cancel &lt;proyecto&gt; &lt;nombre&gt;", "cancela la implementación; se confirma con CANCELAR &lt;nombre&gt;"),
+        ("/exec [proyecto] &lt;petición libre…&gt;", "ejecuta cualquier pedido con el agente del proyecto para destrabar una situación y te envía el resultado (requiere allow_remote_exec; el proyecto se omite si solo uno lo permite)"),
+        ("/execs", "peticiones libres en curso y recientes"),
+        ("/exec_stop [id]", "detiene una petición libre en curso"),
         ("/pause [proyecto]", "pausa los relanzamientos automáticos"),
         ("/resume [proyecto]", "retira la pausa"),
-        ("/stop", "detiene el proceso de escucha"),
+        ("/restart", "reinicia la escucha; el supervisor la relanza en ≤1 min"),
+        ("/stop", "detiene la escucha; el supervisor no la relanza hasta un daemon start en la compu"),
         ("LIBERAR &lt;nombre&gt;", "confirma el release a producción (texto exacto; requiere allow_remote_release)"),
         ("Botones", "▶ siguiente sesión / ⏸ pausar (presupuesto), 📲 pasar a Telegram (presupuesto de una sesión de la compu), 🛠 corregir y relanzar (despliegue fallido), ▶ iniciar implementación (plan listo); Reply con texto libre responde decisiones, también las de la compu"),
     ]
@@ -4495,13 +4801,22 @@ def cmd_daemon_run(args):
                     print(f"[{now_iso()}] [DAEMON] Cerrando por inactividad ({args.idle_timeout}s).", flush=True)
                     break
 
+                try:
+                    (runtime_dir / HEARTBEAT_FILE).write_text(now_iso(), encoding="utf-8")
+                except OSError:
+                    pass
                 if not run_watchdog():
                     break
+                try:
+                    check_execs()
+                except Exception as e:
+                    print(f"[{now_iso()}] [WARN] Vigilante de /exec: {redact(e, client.token)}", flush=True)
                 remaining_projects = prune_finished_projects()
                 with state_lock:
                     has_pending = any(r.get("kind") != SUGGEST_KIND for r in active_requests.values())
                 if (remaining_projects == 0 and not has_pending and (time.monotonic() - last_activity[0]) > 5
-                        and not active_sessions(runtime_dir) and not remote_create_enabled_anywhere()):
+                        and not active_sessions(runtime_dir) and not remote_create_enabled_anywhere()
+                        and not remote_exec_enabled_anywhere() and not running_execs()):
                     print(f"[{now_iso()}] [DAEMON] Todas las implementaciones terminaron. Deteniendo escucha.", flush=True)
                     break
 
@@ -4598,6 +4913,57 @@ def cmd_daemon_run(args):
                                 list_pending(chat_id)
                                 continue
 
+                            if cmd_name in ("exec", "libre"):
+                                if len(text) > MAX_EXEC_REQUEST + 200:
+                                    client.send_message(chat_id, format_message("warn", "/exec", f"Mensaje demasiado largo (máx. {MAX_EXEC_REQUEST} caracteres de petición)."))
+                                    continue
+                                projects_now = known_projects(force=True)
+                                first, _, rest_req = cmd_rest.partition(" ")
+                                target = None
+                                if first and PROJECT_NAME_RE.match(first):
+                                    target, _ = resolve_project_by_name(projects_now, first)
+                                if target:
+                                    req_text = rest_req
+                                else:
+                                    # Sin proyecto: solo si exactamente uno permite la ejecución libre.
+                                    enabled = [p for p in projects_now if p["remote"].get("allow_remote_exec") is True]
+                                    if len(enabled) != 1:
+                                        names = ", ".join(p["name"] for p in enabled) or "ninguno (allow_remote_exec: true en fixes-config.yaml)"
+                                        client.send_message(chat_id, format_message(
+                                            "info", "Uso de /exec", f"/exec <proyecto> <petición libre…>\nProyectos con ejecución libre: {names}."))
+                                        continue
+                                    target, req_text = enabled[0], cmd_rest
+                                level, title, body = exec_request(target, req_text, who, chat_id)
+                                client.send_message(chat_id, format_message(level, title, body))
+                                continue
+
+                            if cmd_name in ("execs", "exec_list"):
+                                for chunk in chunk_html_blocks(format_execs()):
+                                    client.send_message(chat_id, chunk)
+                                continue
+
+                            if cmd_name in ("exec_stop", "execstop"):
+                                eid = (cmd_rest.split() or [""])[0].lower()
+                                if eid and not EXEC_ID_RE.match(eid):
+                                    client.send_message(chat_id, format_message("warn", "/exec_stop", "Id inválido. Usa /execs para verlos."))
+                                    continue
+                                level, title, body = stop_exec(eid, who)
+                                client.send_message(chat_id, format_message(level, title, body))
+                                continue
+
+                            if cmd_name in ("restart", "reiniciar"):
+                                if supervisor_plist_path().exists():
+                                    client.send_message(chat_id, format_message(
+                                        "info", "Reiniciando escucha",
+                                        "Me detengo ahora y el supervisor me relanza en ≤1 min. Las peticiones libres y sesiones en curso siguen corriendo."))
+                                    print(f"[{now_iso()}] [DAEMON] /restart por {who}.", flush=True)
+                                    stop_event.set()
+                                    break
+                                client.send_message(chat_id, format_message(
+                                    "warn", "Sin supervisor",
+                                    "No hay supervisor instalado: si me detengo nadie me relanza. Instálalo en la compu con: telegram-bridge supervise install"))
+                                continue
+
                             if cmd_name in ADMIN_USAGE:
                                 if len(text) > MAX_REMOTE_DESCRIPTION + 200:
                                     client.send_message(chat_id, format_message("warn", f"/{cmd_name}", f"Mensaje demasiado largo (máx. {MAX_REMOTE_DESCRIPTION} caracteres de descripción)."))
@@ -4649,7 +5015,14 @@ def cmd_daemon_run(args):
                                 continue
 
                             if low in ("/stop", "/stop_daemon"):
-                                client.send_message(chat_id, format_message("info", "Escucha detenida", "El proceso compartido de Telegram se ha detenido."))
+                                try:
+                                    (runtime_dir / SUPERVISOR_PAUSE_FILE).write_text(f"{now_iso()} {who}\n", encoding="utf-8")
+                                except OSError:
+                                    pass
+                                client.send_message(chat_id, format_message(
+                                    "info", "Escucha detenida",
+                                    "El proceso compartido de Telegram se ha detenido y el supervisor no lo relanzará "
+                                    "hasta un `telegram-bridge daemon start` en la compu (para reiniciar usa /restart)."))
                                 stop_event.set()
                                 break
 
@@ -4783,7 +5156,7 @@ def cmd_daemon_run(args):
                                     format_message(
                                         "info",
                                         "Sin decisiones pendientes",
-                                        "Comandos: /help (con sugerencias), /projects, /status, /info, /pending, /answer, /run, /done, /kill, /take, /local, /release, /redeploy, /cancel, /new, /pause, /resume, /stop.",
+                                        "Comandos: /help (con sugerencias), /projects, /status, /info, /pending, /answer, /run, /done, /kill, /take, /local, /release, /redeploy, /cancel, /new, /exec, /execs, /exec_stop, /pause, /resume, /restart, /stop.",
                                     ),
                                 )
                     except Exception as e:
@@ -5106,6 +5479,140 @@ def cmd_configure(args):
     }, ensure_ascii=False, indent=2))
 
 
+def _supervisor_log(msg):
+    """Bitácora del supervisor (solo cuando actúa; rota al pasar de 1 MiB)."""
+    path = Path.home() / ".workflow-agents" / "telegram-supervisor.log"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > SUPERVISOR_LOG_MAX_BYTES:
+            path.replace(path.with_suffix(".log.1"))
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"[{now_iso()}] {msg}\n")
+    except OSError:
+        pass
+
+
+def _launchctl(*args):
+    try:
+        r = subprocess.run(["launchctl", *args], capture_output=True, text=True, timeout=20)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return 1, str(e)
+
+
+def cmd_supervise(args):
+    """Supervisor de la escucha: install|uninstall|status (LaunchAgent de launchd) y tick (lo que corre launchd)."""
+    import plistlib
+    action = args.supervise_action
+    remote_cfg = _load_env_from_config(args)
+    token, chat_ids = parse_credentials(args, require_chat_id=True)
+    runtime_dir = resolve_runtime_dir(token, args.runtime_dir)
+    plist = supervisor_plist_path()
+    domain = f"gui/{os.getuid()}"
+
+    def daemon_args(daemon_action, from_supervisor=False):
+        return argparse.Namespace(
+            daemon_action=daemon_action, implementation="", config=args.config, output_path=args.output_path,
+            env_file=args.env_file, env_prefix=args.env_prefix, state_file="", runtime_dir="",
+            idle_timeout=args.idle_timeout, no_caffeinate=False, dry_run=False, from_supervisor=from_supervisor,
+        )
+
+    if action == "tick":
+        if (runtime_dir / SUPERVISOR_PAUSE_FILE).exists():
+            return  # /stop explícito: no se relanza hasta un daemon start manual
+        raw = read_pid_file_raw(runtime_dir) or {}  # antes de read_daemon_info, que borra un pid muerto
+        info = read_daemon_info(runtime_dir)
+        age = heartbeat_age(runtime_dir)
+        reason = ""
+        if info:
+            if age is None or age <= HEARTBEAT_STALE_SEC:
+                return  # vivo y latiendo (o versión sin latido aún): nada que hacer
+            reason = f"colgada (sin latido hace {int(age)} s, pid {info.get('pid')})"
+            _supervisor_log(f"Escucha {reason}; se reinicia.")
+            cmd_daemon(daemon_args("stop"))
+        elif raw.get("pid") and not _pid_alive(raw.get("pid")):
+            reason = f"caída inesperadamente (pid {raw.get('pid')} ya no existe)"
+        import io
+        import contextlib
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                cmd_daemon(daemon_args("start", from_supervisor=True))
+        except SystemExit as e:
+            _supervisor_log(f"No se pudo relanzar la escucha: {e}")
+            return
+        try:
+            res = json.loads(buf.getvalue().strip().splitlines()[-1])
+        except Exception:
+            res = {}
+        if res.get("status") != "started":
+            return
+        _supervisor_log(f"Escucha relanzada (pid {res.get('pid')}){' — ' + reason if reason else ''}.")
+        if reason:
+            try:
+                TelegramClient(token).send_message(chat_ids[0], format_message(
+                    "warn", "Escucha de Telegram relanzada",
+                    f"El supervisor detectó la escucha {reason} y la volvió a levantar (pid {res.get('pid')}). "
+                    "Las sesiones y peticiones libres en curso no se interrumpieron."))
+            except Exception as e:
+                _supervisor_log(f"No se pudo avisar por Telegram: {redact(e, token)}")
+        return
+
+    if action == "status":
+        rc, _ = _launchctl("print", f"{domain}/{SUPERVISOR_LABEL}")
+        info = read_daemon_info(runtime_dir)
+        age = heartbeat_age(runtime_dir)
+        print(json.dumps({
+            "installed": plist.exists(), "loaded": rc == 0, "plist": str(plist),
+            "paused_by_stop": (runtime_dir / SUPERVISOR_PAUSE_FILE).exists(),
+            "daemon_running": bool(info), "daemon_pid": (info or {}).get("pid"),
+            "heartbeat_age_sec": None if age is None else int(age), "runtime_dir": str(runtime_dir),
+        }, ensure_ascii=False))
+        return
+
+    if sys.platform != "darwin":
+        sys.exit("[ERROR] El supervisor usa launchd (solo macOS). En Linux usa un servicio systemd --user que "
+                 "ejecute `telegram-bridge supervise tick` cada minuto.")
+
+    if action == "uninstall":
+        _launchctl("bootout", f"{domain}/{SUPERVISOR_LABEL}")
+        existed = plist.exists()
+        plist.unlink(missing_ok=True)
+        print(json.dumps({"status": "uninstalled", "plist_removed": existed}, ensure_ascii=False))
+        return
+
+    # install: un único LaunchAgent por usuario (la escucha es compartida por token entre proyectos).
+    prog = [sys.executable, str(Path(__file__).resolve()), "supervise", "tick",
+            "--config", str(Path(args.config).resolve())]
+    if args.env_file:
+        prog += ["--env-file", str(Path(args.env_file).resolve())]
+    if args.env_prefix != "TELEGRAM_":
+        prog += ["--env-prefix", args.env_prefix]
+    log = str(Path.home() / ".workflow-agents" / "telegram-supervisor.log")
+    data = {
+        "Label": SUPERVISOR_LABEL,
+        "ProgramArguments": prog,
+        "WorkingDirectory": os.path.abspath(os.getcwd()),
+        "EnvironmentVariables": {"PATH": agent_env()["PATH"]},
+        "RunAtLoad": True,
+        "StartInterval": SUPERVISOR_INTERVAL_SEC,
+        "AbandonProcessGroup": True,
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    _launchctl("bootout", f"{domain}/{SUPERVISOR_LABEL}")
+    with open(plist, "wb") as fh:
+        plistlib.dump(data, fh)
+    rc, out = _launchctl("bootstrap", domain, str(plist))
+    if rc != 0:
+        rc, out = _launchctl("load", "-w", str(plist))
+    (runtime_dir / SUPERVISOR_PAUSE_FILE).unlink(missing_ok=True)
+    _supervisor_log(f"Supervisor instalado ({plist}, cada {SUPERVISOR_INTERVAL_SEC} s).")
+    print(json.dumps({"status": "installed" if rc == 0 else "error", "plist": str(plist),
+                      "interval_sec": SUPERVISOR_INTERVAL_SEC, "detail": out[:300]}, ensure_ascii=False))
+
+
 def add_common_env_args(p):
     p.add_argument("--env-file", default="", help="Archivo .env con credenciales Telegram (opcional).")
     p.add_argument("--env-prefix", default="TELEGRAM_", help="Prefijo de variables (default TELEGRAM_).")
@@ -5199,6 +5706,15 @@ def main():
     p_daemon.add_argument("--no-caffeinate", action="store_true", help="No envolver con caffeinate en macOS.")
     p_daemon.add_argument("--dry-run", action="store_true")
     p_daemon.set_defaults(func=cmd_daemon)
+
+    # supervise (LaunchAgent que relanza la escucha si se cae o se cuelga)
+    p_sup = sub.add_parser("supervise", help="Supervisor de la escucha: install|uninstall|status|tick (launchd, cada 60 s).")
+    add_common_env_args(p_sup)
+    p_sup.add_argument("supervise_action", choices=["install", "uninstall", "status", "tick"])
+    p_sup.add_argument("--config", default="fixes-config.yaml", help="Ruta a fixes-config.yaml.")
+    p_sup.add_argument("--output-path", default=".ia/results", help="Ruta base de resultados.")
+    p_sup.add_argument("--idle-timeout", type=int, default=86400, help="Inactividad antes de que la escucha se cierre (el supervisor la relanza).")
+    p_sup.set_defaults(func=cmd_supervise)
 
     # session (marcadores de sesión local y canal de control)
     p_sess = sub.add_parser("session", help="Marca sesiones locales y consulta/cambia el canal de control (control: remote|local).")
