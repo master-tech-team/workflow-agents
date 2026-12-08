@@ -2,6 +2,13 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.9.1] — 2026-12-07
+### Sugerencias de Telegram como botones y release conjunto por proyecto
+- **`/release <proyecto>`** (sin nombre): release conjunto de todas las implementaciones `ready_to_release` del proyecto con control remoto. Lista las incluidas y las excluidas (despliegue fallido → `/redeploy`; control local → `/take`) y se confirma con el texto exacto **`LIBERAR TODO <proyecto>`** (vale 5 min; máximo 10). Lanza **una sola sesión** `/apply-implementation <n1> <n2>… release-batch` que las integra en la rama base (merge `--no-ff` de cada una; una con conflicto se excluye sin afectar a las demás), valida, hace un solo fast-forward a producción y **un solo despliegue**, y marca todas `released` (evento `released` con `batch`, correo de casos de uso por implementación, un commit de cierre). Si el despliegue falla, todas quedan `ready_to_release` con el fallo registrado. Requiere `allow_remote_release`. En `/help`, un proyecto con 2+ listas sugiere el release conjunto con botón (el botón solo pide la confirmación).
+- Nuevo modo **`release-batch`** de `/apply-implementation` (paso 7.3 del prompt), también usable en local: `/apply-implementation <n1> <n2> release-batch`.
+- **`/help`**: cada sugerencia con un comando ejecutable trae su botón, que lo ejecuta igual que si se escribiera: **▶ /run**, **📲 /take** (implementaciones con control local), **🚀 /release** (solo pide la confirmación `LIBERAR <nombre>`, no libera) y **🛠 /redeploy** (despliegue fallido, con `allow_remote_release`). Las que necesitan texto (`/answer`, `/new`) siguen como comando para copiar. Máximo 8 botones.
+- **`/take`** (escrito o desde el botón): al transferir el control, o si ya era remoto, ofrece el botón **▶ /run <proyecto> <nombre>**.
+
 ## [1.9.0] — 2026-12-05
 ### Petición libre desde Telegram (/exec) y supervisor que mantiene viva la escucha
 - **`/exec [proyecto] <petición…>`** (alias `/libre`): ejecuta cualquier pedido con el agente CLI del proyecto (derivado de `agent_command`, o `exec_command` con `{prompt}`) para destrabar una situación, y envía a Telegram su resumen final. `/execs` lista las en curso y recientes; `/exec_stop [id]` detiene una y envía su salida parcial. Fail-closed con `implementations.remote.allow_remote_exec: true`; sin shell; tope `exec_timeout_min` (default 60); máximo 2 en paralelo; archivos `0600` en `exec/` del runtime dir. Sobreviven a un reinicio de la escucha: al volver, recoge su resultado.

@@ -1991,6 +1991,11 @@ START_IMPL_OPTIONS = [
     ("later", "⏸ Dejar planificada"),
 ]
 SUGGEST_KIND = "suggest"
+# Release conjunto (1.9.1): /release <proyecto> sin nombre → LIBERAR TODO <proyecto> → una sola sesión
+# `/apply-implementation <n1> <n2>… release-batch` que integra todas, despliega una vez y las marca released.
+RELEASE_BATCH_MODE = "release-batch"
+RELEASE_BATCH_CONFIRM_SEC = 300
+RELEASE_BATCH_MAX = 10
 RUNNABLE_STATUSES = ("planned", "in_progress", "blocked")
 ACTIVE_STATUSES = ("planned", "in_progress", "blocked", "ready_to_release")
 SESSION_MARKER_MAX_AGE_SEC = 12 * 3600
@@ -2088,7 +2093,7 @@ ADMIN_USAGE = {
     "done": "/done <proyecto> <nombre> <id-del-paso> [notas]",
     "kill": "/kill <proyecto> <nombre>",
     "local": "/local <proyecto> <nombre>",
-    "release": "/release <proyecto> <nombre>",
+    "release": "/release <proyecto> [nombre]  (sin nombre: todas las ready_to_release juntas)",
     "redeploy": "/redeploy <proyecto> <nombre>",
     "cancel": "/cancel <proyecto> <nombre>",
 }
@@ -2108,7 +2113,7 @@ BOT_COMMANDS = [
     ("kill", "<proyecto> <nombre> · detiene la sesión remota en curso"),
     ("take", "<proyecto> <nombre> · pasa el control a Telegram"),
     ("local", "<proyecto> <nombre> · devuelve el control a la compu"),
-    ("release", "<proyecto> <nombre> · prepara el release (pide LIBERAR)"),
+    ("release", "<proyecto> [nombre] · prepara el release (pide LIBERAR); sin nombre, todas las listas juntas"),
     ("redeploy", "<proyecto> <nombre> · corrige y relanza un despliegue fallido"),
     ("cancel", "<proyecto> <nombre> · cancela la implementación (pide CANCELAR)"),
     ("exec", "[proyecto] <petición libre> · ejecuta cualquier pedido para destrabar algo"),
@@ -3791,6 +3796,88 @@ def cmd_daemon_run(args):
         register_impl(info, impl_name)
         return "release", title, f"Para confirmar el release a producción escribe exactamente:\nLIBERAR {impl_name}"
 
+    pending_batch_releases = {}  # realpath(project_dir) -> {"info", "names", "ts", "who"}
+
+    def release_batch_candidates(info):
+        """(listas, excluidas[(nombre, motivo)]) para el release conjunto de un proyecto."""
+        ready, skipped = [], []
+        for name, m in list_project_implementations(info):
+            if m.get("status") != "ready_to_release":
+                continue
+            if deploy_failed_in_manifest(m):
+                skipped.append((name, "despliegue fallido: usa /redeploy"))
+            elif impl_control(info, name, m) == "local":
+                skipped.append((name, f"control local: /take {info['name']} {name}"))
+            else:
+                ready.append(name)
+        return ready, skipped
+
+    def release_all_prompt(info, who):
+        pname = info["name"]
+        title = f"[{pname}] Release conjunto"
+        if not info["remote"].get("allow_remote_release"):
+            return "warn", title, ("El release remoto está desactivado (allow_remote_release: false). "
+                                   "Libéralas en la compu con /apply-implementation <nombre> release.")
+        if active_sessions(runtime_dir, project_dir=info["project_dir"]):
+            return "info", title, "Hay una sesión en curso en el proyecto; espera a que termine."
+        ready, skipped = release_batch_candidates(info)
+        notes = "".join(f"\n• {n}: {why}" for n, why in skipped)
+        if not ready:
+            return "info", title, "No hay implementaciones ready_to_release que liberar." + (
+                f"\nExcluidas:{notes}" if skipped else "")
+        if len(ready) > RELEASE_BATCH_MAX:
+            return "warn", title, f"Hay {len(ready)} listas; el release conjunto admite hasta {RELEASE_BATCH_MAX}. Libera algunas por separado."
+        if len(ready) == 1:
+            return release_prompt(info, ready[0])
+        pending_batch_releases[os.path.realpath(info["project_dir"])] = {
+            "info": info, "names": ready, "ts": time.monotonic(), "who": who}
+        lines = "\n".join(f"• {n}" for n in ready)
+        return "release", title, (
+            f"Se integrarán juntas en una sola sesión (merge a la rama base, fast-forward a producción, "
+            f"un solo despliegue) y quedarán released:\n{lines}"
+            + (f"\nExcluidas:{notes}" if skipped else "")
+            + f"\n\nPara confirmar el release a producción escribe exactamente (vale 5 minutos):\nLIBERAR TODO {pname}")
+
+    def release_all_confirmed(project_name, who):
+        now = time.monotonic()
+        for k in [k for k, v in pending_batch_releases.items() if now - v["ts"] > RELEASE_BATCH_CONFIRM_SEC]:
+            pending_batch_releases.pop(k, None)
+        match = [(k, v) for k, v in pending_batch_releases.items() if v["info"]["name"].lower() == project_name.lower()]
+        if not match:
+            return "warn", "LIBERAR TODO no aplicado", f"Primero pide el release conjunto con /release {project_name} (vale 5 minutos)."
+        k, v = match[0]
+        pending_batch_releases.pop(k, None)
+        info, _ = resolve_project_by_name(known_projects(force=True), v["info"]["name"])
+        if not info:
+            return "warn", "LIBERAR TODO no aplicado", "El proyecto ya no está entre los conocidos."
+        pname = info["name"]
+        title = f"[{pname}] Release conjunto"
+        if not info["remote"].get("allow_remote_release"):
+            return "warn", title, "El release remoto está desactivado (allow_remote_release: false)."
+        if active_sessions(runtime_dir, project_dir=info["project_dir"]):
+            return "warn", title, "Arrancó una sesión en el proyecto mientras tanto; no se liberó. Repite /release cuando termine."
+        ready, _ = release_batch_candidates(info)
+        names = [n for n in v["names"] if n in ready]
+        if not names:
+            return "warn", title, "Ninguna de las implementaciones confirmadas sigue lista para release."
+        entries = [register_impl(info, n) for n in names]
+        tpl = (entries[0] or {}).get("agent_command") or ""
+        if not tpl:
+            return "warn", title, "No hay agent_command configurado para el proyecto."
+        cmd_str = tpl.format(name=" ".join(names + [RELEASE_BATCH_MODE]), mode=RELEASE_BATCH_MODE)
+        proc = spawn_agent(agent_argv(cmd_str), info["project_dir"], f"{pname} · {', '.join(names)}, {RELEASE_BATCH_MODE}",
+                           extra_env={"WORKFLOW_AGENTS_RELEASE_CONFIRMED": RELEASE_BATCH_MODE})
+        if not proc:
+            return "error", title, f"No se pudo lanzar la sesión: {last_launch_error[0] or 'ver log del daemon'}."
+        # Un marcador por la primera implementación: basta para bloquear el proyecto y vigilar la sesión.
+        write_session_marker(runtime_dir, (entries[0] or {}).get("key") or make_project_key(info["project_dir"], names[0]),
+                             info["project_dir"], names[0], getattr(proc, "pid", 0), "telegram", RELEASE_BATCH_MODE)
+        print(f"[{now_iso()}] [DAEMON] LIBERAR TODO por {who}: {pname} · {', '.join(names)} (pid {proc.pid})", flush=True)
+        dropped = [n for n in v["names"] if n not in names]
+        return "release", title, (f"🚀 Liberando juntas ({len(names)}): {', '.join(names)}.\n"
+                                  "Una sola sesión integra, despliega y las marca released; recibirás el resultado aquí."
+                                  + (f"\nYa no estaban listas (no se incluyen): {', '.join(dropped)}" if dropped else ""))
+
     def redeploy_command(info, impl_name, who, chat_id):
         pname = info["name"]
         title = format_project_title(f"Despliegue de {impl_name}", pname, impl_name)
@@ -3900,6 +3987,7 @@ def cmd_daemon_run(args):
         ("/take &lt;proyecto&gt; &lt;nombre&gt;", "transfiere el control de una implementación local a Telegram"),
         ("/local &lt;proyecto&gt; &lt;nombre&gt;", "devuelve el control a la compu (sus preguntas siguen llegando aquí)"),
         ("/release &lt;proyecto&gt; &lt;nombre&gt;", "valida y prepara el release; se confirma con LIBERAR &lt;nombre&gt;"),
+        ("/release &lt;proyecto&gt;", "release conjunto: todas las ready_to_release del proyecto se integran y despliegan juntas en una sola sesión y quedan released; se confirma con LIBERAR TODO &lt;proyecto&gt;"),
         ("/redeploy &lt;proyecto&gt; &lt;nombre&gt;", "corrige y relanza un despliegue fallido (requiere allow_remote_release)"),
         ("/cancel &lt;proyecto&gt; &lt;nombre&gt;", "cancela la implementación; se confirma con CANCELAR &lt;nombre&gt;"),
         ("/exec [proyecto] &lt;petición libre…&gt;", "ejecuta cualquier pedido con el agente del proyecto para destrabar una situación y te envía el resultado (requiere allow_remote_exec; el proyecto se omite si solo uno lo permite)"),
@@ -3910,11 +3998,12 @@ def cmd_daemon_run(args):
         ("/restart", "reinicia la escucha; el supervisor la relanza en ≤1 min"),
         ("/stop", "detiene la escucha; el supervisor no la relanza hasta un daemon start en la compu"),
         ("LIBERAR &lt;nombre&gt;", "confirma el release a producción (texto exacto; requiere allow_remote_release)"),
-        ("Botones", "▶ siguiente sesión / ⏸ pausar (presupuesto), 📲 pasar a Telegram (presupuesto de una sesión de la compu), 🛠 corregir y relanzar (despliegue fallido), ▶ iniciar implementación (plan listo); Reply con texto libre responde decisiones, también las de la compu"),
+        ("LIBERAR TODO &lt;proyecto&gt;", "confirma el release conjunto pedido con /release &lt;proyecto&gt; (vale 5 minutos)"),
+        ("Botones", "cada sugerencia de /help ejecuta su comando (▶ /run, 📲 /take, 🚀 /release, 🛠 /redeploy); /take ofrece ▶ /run; ▶ siguiente sesión / ⏸ pausar (presupuesto), 📲 pasar a Telegram (presupuesto de una sesión de la compu), 🛠 corregir y relanzar (despliegue fallido), ▶ iniciar implementación (plan listo); Reply con texto libre responde decisiones, también las de la compu"),
     ]
 
     def build_suggestions(flt=""):
-        """[(prioridad, html, (info, impl) o None)] a partir del estado real de cada proyecto."""
+        """[(prioridad, html, (comando, info, impl) o None)] a partir del estado real de cada proyecto."""
         registry = load_projects_registry(runtime_dir)
         with state_lock:
             waiting_asks = {(os.path.realpath(r.get("project_dir") or ""), r.get("implementation")) for r in active_requests.values() if r.get("kind") == "ask"}
@@ -3937,7 +4026,7 @@ def cmd_daemon_run(args):
                         q = str(pend.get("question") or "")[:160]
                         out.append((0, f"⏸ {tag} (control local): decisión pendiente — <i>{esc(q)}</i>\n<code>/answer {esc(pname)} {esc(name)} respuesta</code>", None))
                         continue
-                    out.append((5, f"🖥 {tag} ({esc(st)}): control local, se gestiona desde la computadora (sus preguntas llegan aquí). Para traerla: <code>/take {esc(pname)} {esc(name)}</code>", None))
+                    out.append((5, f"🖥 {tag} ({esc(st)}): control local, se gestiona desde la computadora (sus preguntas llegan aquí). Para traerla: <code>/take {esc(pname)} {esc(name)}</code>", ("take", info, name)))
                     continue
                 if name in busy_impls:
                     out.append((4, f"⏳ {tag}: sesión en curso; espera sus avisos.", None))
@@ -3949,20 +4038,78 @@ def cmd_daemon_run(args):
                     continue
                 if st == "ready_to_release":
                     if deploy_failed_in_manifest(m):
-                        out.append((1, f"🚨 {tag}: despliegue fallido. Usa el botón [🛠 Corregir y relanzar] del aviso o en la compu <code>/apply-implementation {esc(name)} redeploy</code>", None))
+                        if remote.get("allow_remote_release"):
+                            out.append((1, f"🚨 {tag}: despliegue fallido. <code>/redeploy {esc(pname)} {esc(name)}</code> o en la compu <code>/apply-implementation {esc(name)} redeploy</code>", ("redeploy", info, name)))
+                        else:
+                            out.append((1, f"🚨 {tag}: despliegue fallido. En la compu <code>/apply-implementation {esc(name)} redeploy</code>", None))
                     elif remote.get("allow_remote_release"):
-                        out.append((1, f"🚀 {tag}: lista para release. Escribe <code>LIBERAR {esc(name)}</code>", None))
+                        out.append((1, f"🚀 {tag}: lista para release. <code>/release {esc(pname)} {esc(name)}</code> y confirma con <code>LIBERAR {esc(name)}</code>", ("release", info, name)))
                     else:
                         out.append((1, f"🚀 {tag}: lista para release; el release remoto está desactivado, hazlo en la compu: <code>/apply-implementation {esc(name)} release</code>", None))
                     continue
                 if st in RUNNABLE_STATUSES:
                     prio = 2 if st in ("in_progress", "blocked") else 3
                     prog = m.get("progress") or {}
-                    out.append((prio, f"▶️ {tag} ({esc(st)} {esc(prog.get('implemented', '?'))}/{esc(prog.get('total', '?'))}): <code>/run {esc(pname)} {esc(name)}</code>", (info, name)))
+                    out.append((prio, f"▶️ {tag} ({esc(st)} {esc(prog.get('implemented', '?'))}/{esc(prog.get('total', '?'))}): <code>/run {esc(pname)} {esc(name)}</code>", ("run", info, name)))
+            n_ready = sum(1 for n, m in impls if m.get("status") == "ready_to_release" and not deploy_failed_in_manifest(m)
+                          and effective_control(m, make_project_key(info["project_dir"], n) in registry) == "remote")
+            if n_ready >= 2 and remote.get("allow_remote_release") and not sessions:
+                out.append((1, f"🚀 <b>{esc(pname)}</b>: {n_ready} implementaciones listas para release. Libéralas juntas: <code>/release {esc(pname)}</code> y confirma con <code>LIBERAR TODO {esc(pname)}</code>", ("release_all", info, "")))
             if not impls and remote.get("allow_remote_create") is True and not sessions:
                 out.append((6, f"🆕 <b>{esc(pname)}</b>: sin implementaciones activas. <code>/new {esc(pname)} nombre-corto descripción de la funcionalidad</code>", None))
         out.sort(key=lambda x: x[0])
         return out
+
+    SUGGEST_ACTION_ICONS = {"run": "▶", "take": "📲", "release": "🚀", "release_all": "🚀", "redeploy": "🛠"}
+    SUGGEST_MAX_BUTTONS = 8
+
+    def send_with_actions(chat_id, html_text, actions):
+        """Envía html_text con un botón por acción (comando, proyecto, impl) que ejecuta ese comando."""
+        seen, opts, targets = set(), [], {}
+        for cmd, pname, impl in actions:
+            if cmd not in SUGGEST_ACTION_ICONS or (cmd, pname, impl) in seen or len(opts) >= SUGGEST_MAX_BUTTONS:
+                continue
+            seen.add((cmd, pname, impl))
+            k = f"a{len(opts)}"
+            targets[k] = {"cmd": cmd, "project": pname, "implementation": impl}
+            label = f"/release {pname} (todas)" if cmd == "release_all" else f"/{cmd} {pname} {impl}"
+            opts.append((k, f"{SUGGEST_ACTION_ICONS[cmd]} {label}"))
+        if not opts:
+            return client.send_message(chat_id, html_text)
+        req_id = secrets.token_hex(4)
+        sent = client.send_message(chat_id, html_text, reply_markup=build_inline_keyboard(req_id, opts))
+        with state_lock:
+            active_requests[req_id] = {
+                "kind": SUGGEST_KIND, "req_id": req_id, "project_key": "", "project_dir": "",
+                "project_name": "", "implementation": "", "msg_id": (sent or {}).get("message_id"),
+                "html_text": html_text, "options_map": dict(opts), "targets": targets,
+                "created_at": time.monotonic(),
+            }
+        return sent
+
+    def send_take_result(chat_id, info, impl_name, level, title, body):
+        """Resultado de /take; si el siguiente paso es /run, lo ofrece como botón."""
+        actions = [("run", info["name"], impl_name)] if (
+            level in ("success", "info") and f"/run {info['name']} {impl_name}" in body) else []
+        send_with_actions(chat_id, format_message(level, title, body), actions)
+
+    def execute_suggested_action(cmd, info, impl_name, who, chat_id):
+        """Ejecuta el comando de un botón de sugerencia igual que si se hubiera escrito."""
+        print(f"[{now_iso()}] [DAEMON] botón /{cmd} por {who}: {info['name']} · {impl_name}", flush=True)
+        if cmd == "take":
+            level, title, body = take_implementation(info, impl_name, who)
+            send_take_result(chat_id, info, impl_name, level, title, body)
+            return
+        if cmd == "redeploy":
+            level, title, body = redeploy_command(info, impl_name, who, chat_id)
+        elif cmd == "release":
+            level, title, body = release_prompt(info, impl_name)
+        elif cmd == "release_all":
+            level, title, body = release_all_prompt(info, who)
+        else:
+            level, title, body = run_implementation(info, impl_name, who, source="botón")
+        if level and level != "deferred":
+            client.send_message(chat_id, format_message(level, title, body))
 
     def send_help(chat_id, flt=""):
         if flt:
@@ -3977,27 +4124,14 @@ def cmd_daemon_run(args):
             blocks.append("<i>No hay nada pendiente en los proyectos conocidos.</i>")
         blocks.extend(s[1] for s in suggestions)
         msgs = chunk_html_blocks(blocks)
-        # Botones solo para acciones seguras (/run); nunca para LIBERAR ni redeploy.
-        targets = {}
-        opts = []
-        for _, _, tgt in suggestions:
-            if tgt and len(opts) < 6:
-                k = f"r{len(opts)}"
-                targets[k] = {"project": tgt[0]["name"], "implementation": tgt[1]}
-                opts.append((k, f"▶ /run {tgt[0]['name']} {tgt[1]}"))
-        req_id = secrets.token_hex(4)
+        # Cada sugerencia con comando ejecutable lleva su botón. /release solo pide la confirmación
+        # LIBERAR (no libera) y /redeploy aplica las mismas validaciones que el comando escrito.
+        actions = [(a[0], a[1]["name"], a[2]) for _, _, a in suggestions if a]
         for i, m in enumerate(msgs):
-            last = i == len(msgs) - 1
-            markup = build_inline_keyboard(req_id, opts) if (last and opts) else None
-            sent = client.send_message(chat_id, m, reply_markup=markup)
-            if last and opts:
-                with state_lock:
-                    active_requests[req_id] = {
-                        "kind": SUGGEST_KIND, "req_id": req_id, "project_key": "", "project_dir": "",
-                        "project_name": "", "implementation": "", "msg_id": (sent or {}).get("message_id"),
-                        "html_text": m, "options_map": dict(opts), "targets": targets,
-                        "created_at": time.monotonic(),
-                    }
+            if i == len(msgs) - 1:
+                send_with_actions(chat_id, m, actions)
+            else:
+                client.send_message(chat_id, m)
 
     def format_all_status():
         projects = load_projects_registry(runtime_dir)
@@ -4502,6 +4636,13 @@ def cmd_daemon_run(args):
                 tgt = (req_meta.get("targets") or {}).get(choice) or {}
                 info, _ = resolve_project_by_name(known_projects(force=True), tgt.get("project", ""))
                 target_impl = tgt.get("implementation", "")
+                client.edit_message_text(target_chat, req_meta["msg_id"], req_meta["html_text"], reply_markup={"inline_keyboard": []})
+                if not info:
+                    client.send_message(target_chat, format_message(
+                        "warn", "No se ejecutó", "El proyecto ya no está entre los conocidos (remote.enabled con este bot)."))
+                    return
+                execute_suggested_action(tgt.get("cmd") or "run", info, target_impl, who, target_chat)
+                return
             if not info:
                 level, title, body = "warn", "No se lanzó", "El proyecto ya no está entre los conocidos (remote.enabled con este bot)."
             else:
@@ -4971,6 +5112,15 @@ def cmd_daemon_run(args):
                                 with_rest = cmd_name in ("new", "answer", "done")
                                 parts = cmd_rest.split(None, 2) if with_rest else cmd_rest.split()
                                 usage = ADMIN_USAGE[cmd_name]
+                                if cmd_name == "release" and len(parts) == 1:
+                                    info, err = resolve_project_by_name(known_projects(force=True), parts[0])
+                                    if err:
+                                        client.send_message(chat_id, format_message("warn", "/release", err))
+                                        continue
+                                    print(f"[{now_iso()}] [DAEMON] /release (conjunto) solicitado por {who}: {info['name']}", flush=True)
+                                    level, title, body = release_all_prompt(info, who)
+                                    client.send_message(chat_id, format_message(level, title, body))
+                                    continue
                                 if len(parts) < 2 or (not with_rest and len(parts) != 2):
                                     client.send_message(chat_id, format_message("info", f"Uso de /{cmd_name}", usage))
                                     continue
@@ -5001,6 +5151,9 @@ def cmd_daemon_run(args):
                                     "cancel": lambda: cancel_prompt(info, parts[1], who),
                                 }[cmd_name]
                                 level, title, body = handler()
+                                if cmd_name == "take":
+                                    send_take_result(chat_id, info, parts[1], level, title, body)
+                                    continue
                                 if level != "deferred":  # ya se envió el mensaje con botones
                                     client.send_message(chat_id, format_message(level, title, body))
                                 continue
@@ -5052,6 +5205,12 @@ def cmd_daemon_run(args):
                                     save_projects_registry(runtime_dir, projects)
                                 detail = "\n".join(f"• {a}" for a in affected) if affected else "No coincidió ningún proyecto activo."
                                 client.send_message(chat_id, format_message("success", "Pausa retirada", detail))
+                                continue
+
+                            # Confirmación del release conjunto: LIBERAR TODO <proyecto>
+                            if text.startswith("LIBERAR TODO "):
+                                level, title, body = release_all_confirmed(text[len("LIBERAR TODO "):].strip(), who)
+                                client.send_message(chat_id, format_message(level, title, body))
                                 continue
 
                             # Confirmación explícita de release remoto: LIBERAR <impl>

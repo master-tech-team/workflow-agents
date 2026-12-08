@@ -1,9 +1,20 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.9.0",
+  "latest": "1.9.1",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.9.1",
+      "date": "2026-12-07",
+      "title": "Sugerencias de Telegram como botones y release conjunto por proyecto",
+      "breaking": false,
+      "highlights": [
+        "/help muestra un botón por sugerencia que ejecuta el comando sugerido (/run, /take, /release —que solo pide LIBERAR— y /redeploy).",
+        "/take ofrece el botón ▶ /run para continuar la implementación recién transferida a Telegram.",
+        "/release <proyecto> + LIBERAR TODO <proyecto> libera juntas todas las implementaciones listas: una integración, un solo despliegue y todas quedan released (modo release-batch, también en local)."
+      ]
+    },
     {
       "version": "1.9.0",
       "date": "2026-12-05",
