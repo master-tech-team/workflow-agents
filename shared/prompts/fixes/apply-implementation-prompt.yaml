@@ -671,6 +671,11 @@ instructions: |
     solo fast-forward a `<production_branch>` y un solo despliegue; al terminar bien, **todas** quedan
     `released`. Se pide desde Telegram con `/release <proyecto>` + `LIBERAR TODO <proyecto>` o en local
     con `/apply-implementation <n1> <n2> … release-batch`.
+  - **Lee cada manifiesto desde su propia rama**: el árbol de trabajo puede estar en la rama de otra
+    implementación con una copia vieja. Para cada nombre, toma `git.branch` del manifiesto local y lee
+    `git show <git.branch>:<base>/implementations/<nombre>/implementation.yaml` (o `origin/<git.branch>`
+    tras `git fetch origin`); esa es la versión válida para decidir si es elegible. Tras el merge del
+    subpaso 2, el manifiesto en `<base_branch>` ya es el de su rama: edítalo ahí.
   - **Elegibles**: de `implementation_names`, solo las que cumplen los requisitos del paso 7 (fixes
     `implemented`/`skipped`, pasos manuales cerrados), están en `ready_to_release` (o completas para
     pasar a él), no tienen despliegue fallido pendiente (esas van por `redeploy`) y, en sesión remota,

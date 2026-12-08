@@ -2509,6 +2509,42 @@ def _git(project_dir, *args, timeout=15):
     return res if res.returncode == 0 else None
 
 
+def load_yaml_text(raw):
+    """YAML desde texto (p. ej. `git show`), sin lanzar nunca."""
+    if _pyyaml is not None:
+        try:
+            data = _pyyaml.safe_load(raw)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    try:
+        return _fallback_parse_manifest(raw) or {}
+    except Exception:
+        return {}
+
+
+def freshest_manifest(project_dir, manifest_path, manifest):
+    """El árbol de trabajo puede estar en la rama de OTRA implementación y tener una copia vieja del
+    manifiesto. Si la copia local no está ready_to_release, consulta la de su propia rama
+    (local y origin) y la usa cuando ésta sí lo está."""
+    m = manifest if isinstance(manifest, dict) else {}
+    if m.get("status") == "ready_to_release" or m.get("status") not in ACTIVE_STATUSES:
+        return m
+    branch = str((m.get("git") or {}).get("branch") or "") if isinstance(m.get("git"), dict) else ""
+    if not branch or branch.startswith("-"):
+        return m
+    rel = os.path.relpath(manifest_path, project_dir)
+    for ref in (branch, f"origin/{branch}"):
+        res = _git(project_dir, "show", f"{ref}:{rel}", timeout=20)
+        if res is None:
+            continue
+        bm = load_yaml_text(res.stdout)
+        if bm.get("status") == "ready_to_release":
+            return bm
+    return m
+
+
 def git_untracked_paths(project_dir):
     res = _git(project_dir, "ls-files", "--others", "--exclude-standard")
     if res is None:
@@ -3781,6 +3817,7 @@ def cmd_daemon_run(args):
         mp, m, key, err = load_impl(info, impl_name)
         if err:
             return "warn", title, err
+        m = freshest_manifest(info["project_dir"], mp, m)
         if m.get("status") != "ready_to_release":
             return "warn", title, f"Estado {m.get('status')}: solo se libera una implementación ready_to_release."
         if deploy_failed_in_manifest(m):
@@ -3802,6 +3839,7 @@ def cmd_daemon_run(args):
         """(listas, excluidas[(nombre, motivo)]) para el release conjunto de un proyecto."""
         ready, skipped = [], []
         for name, m in list_project_implementations(info):
+            m = freshest_manifest(info["project_dir"], manifest_path_for(info["project_dir"], info.get("output_path"), name), m)
             if m.get("status") != "ready_to_release":
                 continue
             if deploy_failed_in_manifest(m):
@@ -4015,7 +4053,8 @@ def cmd_daemon_run(args):
             remote = info["remote"]
             sessions = active_sessions(runtime_dir, project_dir=info["project_dir"])
             busy_impls = {s.get("implementation") for s in sessions}
-            impls = list_project_implementations(info)
+            impls = [(n, freshest_manifest(info["project_dir"], manifest_path_for(info["project_dir"], info.get("output_path"), n), m))
+                     for n, m in list_project_implementations(info)]
             for name, m in impls:
                 st = m.get("status")
                 ctl = effective_control(m, make_project_key(info["project_dir"], name) in registry)
