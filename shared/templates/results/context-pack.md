@@ -14,7 +14,7 @@
 
 ## Contratos y rutas clave por scope
 ### <scope>
-- <ruta>: <qué es y cómo se usa>
+- <ruta>:<inicio>-<fin> — <qué es y cómo se usa> (con rangos de líneas: los subagentes leen solo ese tramo)
 
 ## Convenciones
 - <nombres, estructura, estilo, idioma>

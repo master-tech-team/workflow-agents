@@ -2,6 +2,16 @@
 
 Todas las versiones relevantes de este paquete se documentan aquí y en [`releases.json`](releases.json) (fuente estructurada para `check-updates` y `notify-release`).
 
+## [1.10.0] — 2026-12-08
+### Menos tokens por fix: backlog de seguridad consolidado, mapa de código y economía de contexto
+Medición en un proyecto real: cada fix costaba ~4,5M tokens de entrada (42 llamadas con ~87k de contexto medio); el 25% de los fixes eran derivados de seguridad, ~20% del costo era exploración de código y ~28% el contexto base repetido en cada llamada.
+- **Backlog de seguridad**: los hallazgos Medios/Bajos fuera del alcance o preexistentes ya no abren un fix cada uno. Bajo una implementación van a `security-backlog.md` y `/apply-implementation` los corrige al final en **un fix consolidado por scope** (paso 4.1, partido si saldría L/XL); el release exige el backlog vacío. Fuera de una implementación se agrupan en un solo fix derivado. Los Críticos/Altos siguen con su fix propio. Nuevo estado `backlog` en `security_review`.
+- **Mapa de código**: `generate-fix` registra `context.code_map` (rutas y rangos de líneas ya analizados, helpers a reutilizar, prueba patrón) y `apply-fix` empieza por esos rangos. `generate-implementation` divide también los L con más de ~8 archivos o que cruzan dos componentes. El context-pack pide rangos de líneas.
+- **Economía de contexto en apply-fix**: lecturas por rango (`grep -n` + `sed -n`), edición con reemplazo exacto en vez de reescribir archivos con heredoc/python/Write, pruebas focalizadas mientras se itera y la suite completa una vez al final.
+- **Tope por fix**: `implementations.subagent_max_tool_calls` (default 60); al alcanzarlo el subagente devuelve `necesita_decision` con lo hecho y cómo dividir el fix.
+- **Prompts más livianos**: el checklist del paso 5.1 pasa a `security-checklist.md` (se lee solo la sección de la superficie tocada) y las secciones 7.1–7.3 (correo de casos de uso, `redeploy`, `release-batch`) a `apply-implementation-release-prompt.yaml`, que solo se lee al liberar (−15 KB en cada sesión que aplica fixes).
+- `fixes-config.yaml.example` documenta `subagent_model_by_size` y `subagent_max_tool_calls`.
+
 ## [1.9.1] — 2026-12-07
 ### Sugerencias de Telegram como botones y release conjunto por proyecto
 - **`/release <proyecto>`** (sin nombre): release conjunto de todas las implementaciones `ready_to_release` del proyecto con control remoto. Lista las incluidas y las excluidas (despliegue fallido → `/redeploy`; control local → `/take`) y se confirma con el texto exacto **`LIBERAR TODO <proyecto>`** (vale 5 min; máximo 10). Lanza **una sola sesión** `/apply-implementation <n1> <n2>… release-batch` que las integra en la rama base (merge `--no-ff` de cada una; una con conflicto se excluye sin afectar a las demás), valida, hace un solo fast-forward a producción y **un solo despliegue**, y marca todas `released` (evento `released` con `batch`, correo de casos de uso por implementación, un commit de cierre). Si el despliegue falla, todas quedan `ready_to_release` con el fallo registrado. Requiere `allow_remote_release`. En `/help`, un proyecto con 2+ listas sugiere el release conjunto con botón (el botón solo pide la confirmación).

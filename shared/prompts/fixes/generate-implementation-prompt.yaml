@@ -109,6 +109,10 @@ instructions: |
   - Estima la carga de cada fix (`workload`) con las tallas S/M/L/XL de
     `.ia/shared/fixes/generate-fix-prompt.yaml` (paso 4.1). Un fix XL debe dividirse en fixes más
     pequeños antes de presentar el plan, salvo que no admita división; en ese caso irá solo en su sesión.
+    Divide también los L con más de ~8 archivos o que cruzan dos componentes: el costo de un fix crece
+    con sus llamadas × su contexto acumulado, así que dos M salen bastante más baratos que un L grande.
+  - Cada fix debe salir con `context.code_map` (paso 4.2 de generate-fix): rutas y rangos de líneas de
+    lo que se modifica y se reutiliza, aprovechando lo que ya analizaste para el plan.
   - Identifica los pasos manuales que un agente no puede o no debe hacer (crear cuentas o
     credenciales en proveedores, cargar secretos, configurar precios, publicar en tiendas, aprobar
     cambios legales) y asígnales `before_fix` (el primer fix que los necesita) o `null` si solo son

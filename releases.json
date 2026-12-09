@@ -1,9 +1,21 @@
 {
   "package": "workflow-agents/fixes",
-  "latest": "1.9.1",
+  "latest": "1.10.0",
   "repository": "https://github.com/master-tech-team/workflow-agents",
   "default_branch": "main",
   "releases": [
+    {
+      "version": "1.10.0",
+      "date": "2026-12-08",
+      "title": "Menos tokens por fix: backlog de seguridad consolidado, mapa de código y economía de contexto",
+      "breaking": false,
+      "highlights": [
+        "Hallazgos de seguridad Medios/Bajos fuera del alcance van a security-backlog.md de la implementación y se corrigen en un fix consolidado por scope al final (paso 4.1), en vez de un fix derivado por hallazgo. Críticos/Altos siguen con fix propio.",
+        "generate-fix registra context.code_map (rutas y rangos de líneas ya analizados) y apply-fix empieza por ahí; generate-implementation divide los L grandes o que cruzan componentes.",
+        "apply-fix: economía de contexto obligatoria (lecturas por rango, Edit en vez de reescribir archivos, suite completa una vez al final) y tope subagent_max_tool_calls (default 60) que pide dividir el fix.",
+        "Checklist de seguridad en security-checklist.md por superficie; las secciones de release (7.1-7.3) pasan a apply-implementation-release-prompt.yaml y solo se leen al liberar."
+      ]
+    },
     {
       "version": "1.9.1",
       "date": "2026-12-07",

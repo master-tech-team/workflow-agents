@@ -36,7 +36,9 @@ instructions: |
       hueco rompe un flujo, se corrige el flujo en el mismo fix o en un fix derivado; nunca se deja el
       hueco abierto ni se "resuelve" quitando funcionalidad documentada.
     - Los hallazgos de seguridad de cualquier severidad se corrigen o se derivan a un fix; no se aceptan
-      como riesgo salvo decisión explícita del desarrollador.
+      como riesgo salvo decisión explícita del desarrollador. Los Críticos/Altos fuera del alcance van
+      en su propio fix derivado; los Medios/Bajos van al backlog de seguridad de la implementación y se
+      corrigen en un fix consolidado (paso 4.1), no en un fix por hallazgo.
     - No se consulta al desarrollador solo para elegir entre una opción segura y una más permisiva: se
       elige la segura y se informa. Sí se consulta cuando la opción segura rompería funcionalidad
       documentada sin alternativa, o cuando se trata de un paso manual o de una acción hacia afuera.
@@ -353,7 +355,8 @@ instructions: |
     de `order`.
   - Si no hay candidatos y quedan fixes `pending` o `failed`: estado `blocked`; explica qué fix bloquea
     a cuál y detente.
-  - Si no quedan fixes pendientes: ve al paso 7.
+  - Si no quedan fixes pendientes: si el backlog de seguridad tiene entradas `[pendiente]`, ve al
+    paso 4.1; si no, ve al paso 7.
   - Antes de aplicar el candidato, comprueba el "Límite por sesión". Si no cabe, termina como indica el
     paso 6 (mensaje de límite alcanzado).
   - Si el candidato tiene un paso manual con `before_fix` igual a su hash y `status: pending`:
@@ -363,6 +366,26 @@ instructions: |
     - Sí: márcalo `done` con `done_at` y notas, evento `manual_step_done`, y continúa.
     - No (o timeout remoto): estado `blocked`, guarda `pending_decision` si aplica, haz commit del
       manifiesto, indica qué falta y detente.
+
+  ### 4.1 Fix consolidado del backlog de seguridad
+  - Backlog: `<base>/implementations/<nombre>/security-backlog.md`. Lo llenan los subagentes (paso 5.1
+    de `apply-fix-prompt.yaml`) con los hallazgos Medios/Bajos fuera del alcance o preexistentes, una
+    línea `- [pendiente] <severidad> · <scope> · <ruta:línea> — <hallazgo> (detectado en <FX-ID>)`.
+    Viaja en el commit del fix que lo modificó (paso 6).
+  - Cuando no quedan fixes pendientes del plan y hay entradas `[pendiente]`, crea con la skill
+    `generate-fix` **un** fix por scope (no uno por hallazgo): título
+    `"Seguridad: consolidado de <nombre> (<N> hallazgos)"`, un paso de `implementation.steps` por
+    hallazgo con su ruta y prueba negativa esperada, `scope.affected_paths` = unión de las rutas,
+    `context.implementation: <nombre>`, `context.code_map` con las rutas y líneas del backlog. Si un
+    consolidado saldría L o XL, pártelo en partes de talla M o menor.
+  - Agrégalos al manifiesto con `origin: derived`, `parent: security-backlog`, al final de `order`,
+    marca sus entradas del backlog como `- [fix:<hash>] …`, recalcula `progress`, evento
+    `security_backlog_consolidated` y commit `chore(impl): consolida backlog de seguridad de <nombre>`.
+    Vuelve al paso 4: se aplican como cualquier otro fix y cuentan para el límite de la sesión.
+  - Los hallazgos que aparezcan mientras se aplica un consolidado y sigan siendo Medios/Bajos fuera
+    de su alcance van al backlog otra vez; si la ronda siguiente no reduce el número de entradas
+    `[pendiente]`, no generes otro consolidado: pregunta al desarrollador (en remoto vía
+    `telegram-bridge ask`) si se corrigen ahora o pasan a `aceptado_por_desarrollador`.
 
   ### 5. Aplicar el fix
   - Anuncia: "Aplicando fix <orden>/<total>: <hash> — <título>". Con remoto activo y `progress` en
@@ -378,15 +401,24 @@ instructions: |
       que resume salvo la sección concreta que el brief del fix exija."
     - Si el fix depende de fixes ya implementados, nómbralos con hash y una línea de qué dejaron
       (migración, función, helper) para que no tenga que redescubrirlos.
-    - "No hagas commits, push ni cambios de rama. No modifiques el manifiesto de la implementación."
+    - "No hagas commits, push ni cambios de rama. No modifiques el manifiesto de la implementación
+      (sí puedes agregar líneas a security-backlog.md)."
     - "Si necesitas una decisión del desarrollador (salir del alcance, un paso manual, ambigüedad del
       brief), detente sin dejar cambios a medias que no puedas describir y devuelve
       `resultado: necesita_decision` con la pregunta concreta y las opciones."
     - "Criterio seguridad primero: ante cualquier decisión abierta, ambigüedad o hallazgo, elige la
       opción más segura (fail-closed, mínimo privilegio) conservando la funcionalidad documentada; no
-      devuelvas necesita_decision solo para elegir entre opción segura y permisiva. Corrige o deriva
-      a un fix los hallazgos de seguridad de cualquier severidad."
-    - "Usa salidas de logs filtradas; no leas archivos completos si no hace falta."
+      devuelvas necesita_decision solo para elegir entre opción segura y permisiva. Corrige los
+      hallazgos dentro del alcance; fuera de él, los Críticos/Altos van a un fix derivado propio y los
+      Medios/Bajos a `<ruta de security-backlog.md>` (paso 5.1 de apply-fix), no a un fix por hallazgo."
+    - "Economía de contexto (sección del mismo nombre en apply-fix): empieza por los rangos de
+      `context.code_map` del brief; lee con `grep -n` + `sed -n` por rangos, no archivos completos;
+      edita con reemplazo exacto (Edit), no reescribiendo archivos con heredoc/python/Write; durante la
+      iteración corre solo las pruebas de lo que tocaste y la suite completa una vez al final; salidas
+      de logs filtradas. Tope: <subagent_max_tool_calls> llamadas a herramientas; si lo alcanzas sin
+      terminar, detente y devuelve `necesita_decision` con lo hecho, lo que falta y cómo dividir el fix."
+      (`implementations.subagent_max_tool_calls`, default 60; en un lote del paso 5.2 el tope se
+      cuenta por fix.)
     - "Devuelve como máximo 20 líneas: `resultado` (exito | fallo | necesita_decision), archivos
       modificados (lista), validaciones ejecutadas con su resultado, resumen del análisis de
       vulnerabilidades (paso 5.1: hallazgos con severidad y estado, pruebas negativas), fixes derivados
@@ -469,7 +501,8 @@ instructions: |
     `<base>/implementations/<nombre>/log-archive.yaml` (créalo si no existe, misma estructura de
     lista) en este mismo commit. Nunca lo leas salvo que haga falta auditar el historial.
   - Revisa `git status --porcelain`: todo lo modificado debe estar en `modified_files` del fix, en su
-    YAML (movido a `implemented/`), en índices o bitácoras de `.ia/`, o en el manifiesto. Si aparece
+    YAML (movido a `implemented/`), en índices o bitácoras de `.ia/`, en `security-backlog.md` o en el
+    manifiesto. Si aparece
     algo ajeno, detente y pregunta antes de commitear.
   - Commit con todos esos archivos:
     - Asunto: `<tipo>(<scope>): <título del fix en minúsculas, máx. 72 caracteres>`, con `<tipo>` según
@@ -500,8 +533,9 @@ instructions: |
     hacer el release en una sesión nueva salvo que el desarrollador prefiera seguir.
 
   ### 7. Cierre y release
-  - Requisitos: todos los fixes `implemented` o `skipped` y todos los pasos manuales `done` o
-    `skipped`, salvo los de `before_fix: null` que se revisan ahora. Si falta algo, repórtalo y detente.
+  - Requisitos: todos los fixes `implemented` o `skipped`, todos los pasos manuales `done` o
+    `skipped` (salvo los de `before_fix: null` que se revisan ahora) y ninguna entrada `[pendiente]` en
+    `security-backlog.md` (si las hay, vuelve al paso 4.1). Si falta algo, repórtalo y detente.
   - Pon `status: ready_to_release`, guarda y haz commit del manifiesto.
   - Determina el despliegue con `fixes-config.yaml` → `implementations.release`:
     - `mode: ci`: el despliegue lo hace el pipeline al recibir la rama de producción. Opcional
@@ -549,179 +583,12 @@ instructions: |
        mismo commit.
     6. Pregunta si se borra la rama de trabajo (local y remota). No la borres sin confirmación.
 
-  ### 7.1 Correo de casos de uso para el equipo de pruebas
-  - Se ejecuta solo cuando el despliegue terminó bien (`status: released`), entre los subpasos 4 y 5 del
-    paso 7, o con `mode: notify`. Si el despliegue quedó parcial o falló, no se envía: se enviará cuando se
-    complete (al relanzar y marcar `released`, o con `/apply-implementation <nombre> notify`).
-  - Configuración: `fixes-config.yaml` → `implementations.release.notify`:
-    `enabled`, `to` (lista), `cc` (lista, opcional), `from`, `from_name`, `reply_to` (opcional),
-    `env_file` (archivo .env con las credenciales SMTP, opcional), `smtp_prefix` (prefijo de las variables
-    `<PREFIX>HOST|PORT|USER|PASS`, default `SMTP_`) y `script` (default
-    `tools/fixes-agent/send-release-report`). Si `enabled` no es true o falta `to`/`from`, omite este paso
-    y menciónalo en la respuesta final.
-  - Genera `<base>/implementations/<nombre>/casos-uso-testers.md` a partir de la plantilla
-    `.ia/shared/fixes/templates/casos-uso-implementacion.md` (si no existe, usa su misma estructura).
-    Está dirigido a testers, no a desarrolladores: lenguaje funcional, sin jerga interna del flujo de fixes.
-    - Encabezado: nombre y título de la implementación, fecha de liberación, commit de producción y número
-      de fixes.
-    - "Qué cambió": 3 a 6 viñetas con el efecto visible para usuarios u operación, tomadas de
-      `problem.expected_behavior`, `resolved_question.answer` y `context.summary` de cada fix.
-    - "Dónde probar": cada aplicación o componente afectado (scopes derivados como en el paso 7), su
-      entorno o URL si está documentado en el repositorio (no inventes URLs) y si se desplegó en este release
-      o queda pendiente de publicación manual (`manual_scopes`).
-    - "Casos de uso": tabla con IDs `CU-<NOMBRE-EN-MAYÚSCULAS>-<NNN>`, siguiendo los criterios de
-      `.ia/shared/fixes/test-cases-prompt.yaml` (caminos felices, límites y errores). Fuentes por fix:
-      `validation.acceptance_criteria`, `validation.manual_checks`, `problem.expected_behavior`,
-      `problem.symptoms` (para comprobar que ya no ocurren) e `implementation_record.notes`. Revisa por
-      secciones los archivos de `implementation_record.modified_files` cuando haga falta para concretar
-      pantallas, rutas o mensajes. Al menos un caso por fix con efecto observable; los fixes puramente
-      internos (CI, refactor sin cambio visible, pruebas) se agrupan en un caso de verificación general o se
-      mencionan en "Detalle técnico". Prioridad: Alta (flujo crítico o dinero), Media, Baja.
-    - "Regresión sugerida": flujos existentes de los mismos módulos que conviene volver a probar.
-    - "Pendientes y riesgos conocidos": pasos manuales de cierre, publicaciones manuales, riesgos y
-      limitaciones aceptadas que dejaron los fixes en `notes`.
-    - "Detalle técnico": tabla fix → commit → archivos principales.
-    - Nunca incluyas secretos, tokens, contraseñas ni datos personales de clientes.
-  - Envía con el script (desde la raíz del repositorio):
-    `<script> --report <ruta casos-uso-testers.md> --to <cada to> [--cc <cada cc>] --from <from>
-    --from-name "<from_name>" [--reply-to <reply_to>] [--env-file <env_file>] --smtp-prefix <smtp_prefix>
-    --subject "[Release] <nombre> — casos de uso a revisar (<AAAA-MM-DD>)"`.
-    Si el script no existe o falta Python 3, reporta el comando que habría que ejecutar y continúa.
-  - Registra en el manifiesto `release.notification`: `sent_at`, `to`, `cc`, `subject`, `report`
-    (ruta) y `result` (`sent` | `failed` | `skipped`) con `detail` (error filtrado, sin secretos). Evento
-    `test_cases_sent` o `notification_failed`. Un fallo del correo no revierte `released`: repórtalo e
-    indica cómo reintentar (`/apply-implementation <nombre> notify`).
-  - Con `mode: notify`: haz commit en `<base_branch>` del reporte y del manifiesto
-    (`chore(impl): envía casos de uso de <nombre>`) y push; luego ve al paso 8.
-
-  ### 7.2 Corregir y relanzar un despliegue fallido (`mode: redeploy`)
-  - Precondición (verificada en el paso 1): `status: ready_to_release` y última ejecución de
-    `release.executed` con `result: failed`. El código de la implementación ya está en `<base_branch>` y
-    `<production_branch>`; aquí solo se corrige lo que impide desplegar.
-  - **Tope de intentos**: `release.redeploy_attempts` (0 si no existe) contra
-    `implementations.remote.max_redeploy_attempts` (default 2). Si ya se alcanzó: en una sesión lanzada
-    desde Telegram solo notifica (`notify --level error`, sin `--action`) que se agotaron los intentos
-    remotos y que se revise en la computadora, registra el evento `redeploy_failed` con `detail: max
-    attempts` y termina; en local, informa el tope y pregunta si se hace un intento más bajo su
-    responsabilidad. Si se continúa: incrementa `release.redeploy_attempts`, evento `redeploy_started`
-    (`attempt`, `channel: telegram|local`) y haz commit solo del manifiesto en `<base_branch>`
-    (`chore(impl): inicia corrección de despliegue de <nombre>`) con push.
-  - **Criterio seguridad primero (obligatorio en este modo)**: la corrección nunca debilita controles.
-    Prohibido: desactivar o saltar `npm audit` u otros escáneres, bajar `--audit-level`, agregar
-    `continue-on-error`/`|| true`, `npm audit fix --force` o subir versiones mayores sin validar su
-    impacto, saltar o borrar pruebas, relajar reglas de lint/tipos o RLS, o tocar secretos. Si la única
-    salida es aceptar un riesgo (p. ej. un aviso sin parche disponible), o la causa es ajena al
-    repositorio (credenciales, cuota, caída del proveedor, permisos) o demasiado compleja para una
-    corrección mínima, no la apliques: devuelve la pregunta al desarrollador (en remoto vía
-    `telegram-bridge ask` con la causa y las opciones razonables, incluida `pause:Pausar`), registra
-    `redeploy_failed` con la causa y termina.
-  - **Diagnóstico con salidas filtradas** (nunca vuelques logs completos al contexto):
-    - `ci`: toma el `run_id` de la entrada fallida de `release.executed` (o
-      `gh run list --workflow <ci_workflow> --commit <git.release_commit> --limit 1`), y revisa
-      `gh run view <id> --json jobs --jq '.jobs[] | select(.conclusion=="failure") | {name, steps: [.steps[] | select(.conclusion=="failure") | .name]}'`
-      y `gh run view <id> --log-failed | grep -nE "error|ERR!|fail|vulnerab|high|critical" | tail -n 60`
-      (ajusta el patrón al job; amplía con `tail` acotado solo si hace falta).
-    - `command`: vuelve a ejecutar solo el comando fallido redirigiendo a un archivo temporal y filtra
-      con `grep`/`tail`.
-    - Resume la causa en 2-4 líneas (job, paso, error) y decide la corrección mínima.
-  - **Corrección en rama hotfix**: `git fetch origin`, `git checkout <base_branch>`, `git pull --ff-only`,
-    `git checkout -b hotfix/<nombre>-deploy` (si existe, cámbiate a ella y actualízala con la base).
-    Verifica antes `git status --porcelain`; con cambios ajenos, detente como en el paso 2. Aplica la
-    corrección mínima (p. ej. actualizar la dependencia vulnerable a la versión parcheada dentro de su
-    rango, o `overrides`/`resolutions` hacia una versión parcheada compatible), y valida el scope afectado
-    con sus comandos de `validation`/`context-pack.md` (pruebas, build y el mismo control que falló, p. ej.
-    `npm audit --audit-level=high` en ese paquete). Si la validación falla y no hay corrección mínima
-    segura, aplica el criterio anterior. Commit `fix(deploy): <causa> en <nombre>` y
-    `git push -u origin hotfix/<nombre>-deploy`. Evento `redeploy_fix_ready` (rama, commit, archivos).
-  - **Confirmación explícita antes de integrar** (siempre; nunca integres sin ella):
-    - Remoto activo (`control: remote`): `<script> ask --implementation <nombre> --title "Corrección de despliegue: <nombre>" --question "<causa>\n\nArchivos: <lista>\n\n<git diff --stat base...hotfix>\n\nValidación: <resultado>" --option "push:Sí, subir y relanzar" --option "pause:Pausar" --timeout <ask_timeout_sec>`.
-    - Local: muestra lo mismo y pide "Sí, subir y relanzar".
-    - Sin respuesta, timeout o `pause`: deja la rama hotfix subida, registra en `release.executed` una
-      entrada `{step: redeploy_fix, branch: hotfix/<nombre>-deploy, result: paused}`, evento
-      `redeploy_failed` con `detail: awaiting confirmation`, commit del manifiesto en `<base_branch>` y
-      termina indicando cómo retomarlo (`/apply-implementation <nombre> redeploy` reutiliza la rama).
-  - **Con confirmación** (`push`), registra la decisión en `decisions` y:
-    1. `git checkout <base_branch>`, `git pull --ff-only`,
-       `git merge --no-ff hotfix/<nombre>-deploy -m "merge: corrige despliegue de <nombre>"`; conflicto →
-       `git merge --abort`, reporta y detente. `git push origin <base_branch>`.
-    2. `git checkout <production_branch>`, `git pull --ff-only`, `git merge --ff-only <base_branch>` (sin
-       forzar nunca) y `git push origin <production_branch>`. Guarda el nuevo `git.release_commit`.
-    3. Despliegue: en `ci`, sigue la ejecución del nuevo commit (`gh run list ... --commit <sha>` y
-       `gh run watch <id> --exit-status`); si el push no dispara el pipeline o el proyecto define un comando
-       de relanzamiento (p. ej. `gh workflow run <ci_workflow> ...` documentado en sus reglas), úsalo. En
-       `command`, vuelve a ejecutar los comandos de `release.targets` desde el que falló. Agrega cada
-       ejecución a `release.executed` (`step: redeploy`, `attempt`, `run_id`/comando, `result`).
-    4. Si quedó bien: evento `redeploy_succeeded` y completa el paso 7 desde el subpaso 4: `status:
-       released`, `git.released_at`, evento `released`, correo del paso 7.1, commit de cierre
-       `chore(impl): libera <nombre>` en `<base_branch>` con push, y pregunta (local) si se borran la rama
-       de trabajo y la hotfix (en remoto no borres nada).
-    5. Si vuelve a fallar: evento `redeploy_failed` con el error filtrado, deja `ready_to_release`, commit
-       del manifiesto en `<base_branch>` y, si quedan intentos y `blocked` está en `notify_on`, envía otra
-       vez el aviso con `--action redeploy`; si no quedan, envía el aviso sin `--action` indicando que se
-       revise en la computadora.
-  - Responde siempre con la causa, la corrección, la rama hotfix, el resultado del despliegue y el
-    intento usado (`<n>/<max>`).
-
-  - Con `control: local` el modo redeploy se conversa en este chat (con espejo local activo, la
-    confirmación también llega a Telegram como pregunta espejo); el daemon no ofrece el botón
-    `[🛠 Corregir y relanzar]` para implementaciones locales y sugiere `/take` + `/redeploy`.
-
-  ### 7.3 Release conjunto (`mode: release-batch`)
-  - Libera juntas varias implementaciones del mismo proyecto: una integración en `<base_branch>`, un
-    solo fast-forward a `<production_branch>` y un solo despliegue; al terminar bien, **todas** quedan
-    `released`. Se pide desde Telegram con `/release <proyecto>` + `LIBERAR TODO <proyecto>` o en local
-    con `/apply-implementation <n1> <n2> … release-batch`.
-  - **Lee cada manifiesto desde su propia rama**: el árbol de trabajo puede estar en la rama de otra
-    implementación con una copia vieja. Para cada nombre, toma `git.branch` del manifiesto local y lee
-    `git show <git.branch>:<base>/implementations/<nombre>/implementation.yaml` (o `origin/<git.branch>`
-    tras `git fetch origin`); esa es la versión válida para decidir si es elegible. Tras el merge del
-    subpaso 2, el manifiesto en `<base_branch>` ya es el de su rama: edítalo ahí.
-  - **Elegibles**: de `implementation_names`, solo las que cumplen los requisitos del paso 7 (fixes
-    `implemented`/`skipped`, pasos manuales cerrados), están en `ready_to_release` (o completas para
-    pasar a él), no tienen despliegue fallido pendiente (esas van por `redeploy`) y, en sesión remota,
-    tienen `control: remote`. Las demás se excluyen y se reportan con su motivo; nunca se tocan. Si
-    quedan menos de una, informa y termina. Orden: `git.ready_at`/fecha del evento `ready_to_release`
-    ascendente (la más antigua primero); si no hay fecha, el orden recibido.
-  - **Confirmación**: en sesión remota (`WORKFLOW_AGENTS_CHANNEL=telegram`) con
-    `WORKFLOW_AGENTS_RELEASE_CONFIRMED=release-batch`, el desarrollador ya confirmó con el texto exacto
-    `LIBERAR TODO <proyecto>`: no vuelvas a preguntar, regístralo en `decisions` de cada manifiesto
-    (`channel: telegram`, `decision: release conjunto`). Sin esa variable (local), presenta el resumen
-    conjunto (implementaciones, fixes, ramas, despliegues, correo) y pide "Sí, liberar todas a producción";
-    sin confirmación, termina sin tocar nada.
-  - Despliegue: calcula `release.targets` como en el paso 7 pero sobre la **unión** de los scopes de
-    todas las elegibles (deduplicando comandos). Guarda en cada manifiesto `release.mode`, `release.targets`
-    y `release.batch` (`id: <AAAAMMDD-HHMM>`, `implementations: [<todas las elegibles>]`).
-  - Con confirmación:
-    1. `git fetch origin`, `git checkout <base_branch>`, `git pull --ff-only`. Verifica
-       `git status --porcelain`; con cambios ajenos, detente como en el paso 2.
-    2. Por cada elegible, en orden: `git merge --no-ff <git.branch> -m "merge: implementación <nombre> (release conjunto)"`.
-       Si hay conflictos: `git merge --abort`, exclúyela (sigue `ready_to_release`, evento `blocked` con
-       los archivos en conflicto) y continúa con las demás. Guarda `git.merge_commit_base` de cada una.
-       Si ninguna se integró, detente sin subir nada.
-    3. Valida la base integrada con los comandos de validación de los scopes afectados
-       (`context-pack.md`/`validation` de los fixes: build y pruebas). Si fallan, no subas:
-       `git reset --hard origin/<base_branch>` (solo deshace estos merges locales), deja todas en
-       `ready_to_release`, evento `blocked` con el error filtrado en cada una, avisa y termina.
-    4. `git push origin <base_branch>`. `git checkout <production_branch>`, `git pull --ff-only`,
-       `git merge --ff-only <base_branch>` (sin forzar nunca; si no es fast-forward, repórtalo y detente)
-       y `git push origin <production_branch>`. Guarda el mismo `git.release_commit` en todas.
-    5. Despliegue único según el modo (igual que el subpaso 3 del paso 7). Registra la ejecución en
-       `release.executed` de **cada** integrada (mismo `run_id`/comando y resultado).
-    6. Si terminó bien: en cada integrada `status: released`, `git.released_at`, evento `released`
-       (`batch: <id>`), y su correo de casos de uso (paso 7.1, uno por implementación). Si el despliegue
-       falló: todas quedan `ready_to_release` con la entrada `result: failed` (el código ya está
-       integrado); el aviso de despliegue fallido se envía una vez, con `--implementation` de la primera,
-       y cualquiera de ellas se corrige con `redeploy` (al quedar bien, el paso 7.2 marca `released` solo a
-       la que se relanzó: indica en la respuesta que las demás del lote se cierran con
-       `/apply-implementation <nombre> redeploy` o `release`).
-    7. `git checkout <base_branch>` y un solo commit de cierre con los manifiestos, el índice y los
-       reportes de correo: `chore(impl): libera <n1>, <n2>…` (trailer `Implementation:` por cada una) y push.
-    8. En local, pregunta si se borran las ramas de trabajo integradas; en remoto no borres nada.
-  - Con remoto activo, al terminar envía un solo
-    `<script> notify --level success|error --implementation <primera> --title "Release conjunto: <proyecto>" --body "<por implementación: released | excluida (motivo) | fallida>"`
-    para que el daemon no reporte la sesión como interrumpida.
-  - Respuesta: tabla implementación → resultado (released / excluida y motivo / despliegue fallido),
-    commit de producción, despliegue y correos.
+  ### 7.1 · 7.2 · 7.3 Correo de casos de uso, `mode: redeploy` y `mode: release-batch`
+  - Están en `.ia/shared/fixes/apply-implementation-release-prompt.yaml` para no cargarlas en las
+    sesiones que solo aplican fixes. Lee de ese archivo solo la sección que toque (ubícala con
+    `grep -n '### 7' <archivo>` y léela por rango) cuando: el paso 7 llega al correo de casos de uso o
+    `mode` es `notify` (7.1), `mode` es `redeploy` (7.2) o `mode` es `release-batch` (7.3). Las
+    referencias "paso N" de ese archivo apuntan a este prompt.
 
   ### 8. Índice y respuesta
   - Con `control: local` y `remote.enabled`, al terminar por cualquier motivo ejecuta

@@ -105,6 +105,8 @@ instructions: |
        related_mvp_tasks: []
        implementation: null   # nombre de la implementación a la que pertenece (lo llena generate-implementation)
        legacy_references: []
+       code_map:              # lo que ya analizaste, para que apply-fix no lo redescubra (ver paso 4.2)
+         - "<ruta>:<línea inicial>-<línea final> — <qué hay ahí y qué hacer: modificar | reutilizar | patrón a imitar>"
      scope:
        affected_paths:
          - "<Ruta de archivo que se modificará>"
@@ -181,6 +183,17 @@ instructions: |
      - Si `fixes-config.yaml` define `implementations.workload_points`, usa esos valores por talla.
      - `drivers`: de 1 a 3 razones concretas (p. ej. "migración que recrea 8 políticas", "9 Edge
        Functions con tests Deno", "decisión abierta sobre visibilidad").
+     - Un fix L con más de ~8 archivos en `affected_paths`, o que cruza dos componentes (p. ej. base de
+       datos y worker), cuesta mucho más que la suma de dos M: sugiere dividirlo igual que un XL.
+
+  4.2. **Mapa de código (`context.code_map`)**:
+     Aplicar el fix lo hace otro agente sin tu contexto; cada archivo que tenga que redescubrir cuesta
+     varias lecturas. Registra lo que ya ubicaste al analizar el problema:
+     - De 3 a ~12 entradas `"<ruta>:<inicio>-<fin> — <qué hay y qué hacer>"`: los puntos a modificar,
+       los helpers, tipos o contratos a reutilizar (con su firma si es corta), una prueba existente que
+       sirva de patrón y el comando de prueba del archivo si difiere de `validation.commands`.
+     - Rangos acotados (idealmente menos de ~80 líneas cada uno), verificados con `grep -n`; nada de
+       archivos completos. Si no aplica (fix de documentación pura), deja `[]`.
 
   5. **Actualización del Índice maestro**:
      - Si `.ia/results/fixes/00-indice.md` no existe, créalo con un encabezado descriptivo y dos secciones: "Scopes" y "Fixes Registrados".

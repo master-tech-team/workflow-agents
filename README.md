@@ -145,6 +145,8 @@ mi-proyecto/
 |   |       |-- apply-planning-task-prompt.yaml
 |   |       |-- generate-fix-prompt.yaml
 |   |       |-- apply-fix-prompt.yaml
+|   |       |-- security-checklist.md       <-- Checklist de seguridad por superficie (paso 5.1 de apply-fix)
+|   |       |-- apply-implementation-release-prompt.yaml  <-- Secciones de release (7.1-7.3)
 |   |       |-- import-context-prompt.yaml
 |   |       |-- test-cases-prompt.yaml
 |   |       |-- import-prototype-prompt.yaml

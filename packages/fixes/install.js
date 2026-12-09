@@ -404,6 +404,8 @@ async function main() {
     'import-prototype-prompt.yaml',
     'generate-implementation-prompt.yaml',
     'apply-implementation-prompt.yaml',
+    'apply-implementation-release-prompt.yaml',
+    'security-checklist.md',
     'show-implementations-prompt.yaml',
     'check-updates-prompt.yaml',
     'config-telegram-prompt.yaml'

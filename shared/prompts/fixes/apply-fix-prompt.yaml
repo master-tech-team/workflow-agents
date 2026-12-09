@@ -21,10 +21,25 @@ instructions: |
     hueco rompe un flujo, se corrige el flujo en el mismo fix o en un fix derivado; nunca se deja el
     hueco abierto ni se "resuelve" quitando funcionalidad documentada.
   - Los hallazgos de seguridad de cualquier severidad se corrigen o se derivan a un fix; no se aceptan
-    como riesgo salvo decisión explícita del desarrollador.
+    como riesgo salvo decisión explícita del desarrollador. Los Medios/Bajos que no se corrigen en el
+    mismo fix se agrupan (backlog de la implementación o un único fix derivado; ver paso 5.1) en lugar
+    de abrir un fix por hallazgo.
   - No se consulta al desarrollador solo para elegir entre una opción segura y una más permisiva: se
     elige la segura y se informa. Sí se consulta cuando la opción segura rompería funcionalidad
     documentada sin alternativa, o cuando se trata de un paso manual o de una acción hacia afuera.
+
+  **Economía de contexto (obligatoria):** cada llamada a una herramienta vuelve a leer todo lo acumulado
+  en la conversación, así que el costo del fix crece con *llamadas × tamaño del contexto*. Por eso:
+  - Lee por rangos, no archivos completos: `grep -n` para ubicar y `sed -n '<a>,<b>p'` para leer solo lo
+    necesario. `cat` de un archivo completo solo si tiene menos de ~150 líneas o vas a reescribirlo entero.
+    No vuelvas a leer lo que ya está en el contexto.
+  - Agrupa lecturas y búsquedas independientes en un solo comando o en llamadas paralelas.
+  - Edita con la herramienta de reemplazo exacto (Edit / str_replace) y no reescribas archivos existentes
+    con heredocs, `python3 -`, `sed -i` masivo o Write: eso copia el archivo entero al contexto. Write solo
+    para archivos nuevos.
+  - Salidas filtradas siempre (resumen de pruebas, `tail`, `grep`), nunca logs completos.
+  - Si el encargo fija un tope de llamadas a herramientas y lo alcanzas sin terminar, detente: describe lo
+    hecho y lo que falta y devuelve `resultado: necesita_decision` proponiendo dividir el fix.
 
   1. **Inicialización**:
      - Determina la ruta de salida (usa `output_path` o el valor por defecto `.ia/results/fixes`).
@@ -39,6 +54,9 @@ instructions: |
        - `implementation.steps`: Pasos de programación a realizar.
        - `validation.commands` y `validation.manual_checks`: Plan de verificación y pruebas.
      - **Contexto Fundacional del MVP**: Si el fix referencia tareas del MVP (`context.related_mvp_tasks`) o afecta código estructurado al inicio del proyecto, consulta los registros en `.ia/mvp/tasks/aplicadas/`. Esto te permite respetar los patrones de arquitectura originales, contratos de interfaces y convenciones establecidas al codificar la solución.
+     - **Mapa de código**: si el brief trae `context.code_map` (o `root_cause_analysis.files_to_inspect_first`
+       con líneas), empieza por esos rangos exactos; ahí está lo que generate-fix ya analizó. Explora más
+       allá solo lo que el mapa no cubra. Apunta a no más de ~10 lecturas antes de la primera edición.
 
   3. **Codificación de la Solución**:
      - Implementa los cambios descritos en los pasos de implementación.
@@ -55,6 +73,7 @@ instructions: |
      - Asegúrate de que las pruebas unitarias creadas o modificadas se agreguen a la lista de archivos modificados (`modified_files`).
 
   5. **Verificación técnica**:
+     - Mientras iteras, corre solo las pruebas de los archivos que tocaste. La suite completa del scope y el build (`validation.commands`) se corren una vez al final; si algo falla, corrige, vuelve a correr solo lo que falló y después la suite una vez más.
      - Ejecuta secuencialmente los comandos de pruebas y validación (incluyendo las nuevas pruebas unitarias) en la terminal (ej: `npm run test`, `pytest`, `npm run build`, etc. o los listados en `validation.commands`).
      - Realiza los chequeos manuales indicados en `validation.manual_checks`.
      - Verifica que todas las pruebas (tanto las nuevas como las existentes) pasen correctamente sin errores (resultado exitoso).
@@ -71,47 +90,35 @@ instructions: |
        con la clave pública/anon), usuario autenticado sin membresía (cualquiera puede registrarse),
        usuario de otro tenant/comunidad, rol inferior del mismo tenant (p. ej. residente o guardia
        frente a admin) y admin de un tenant que intenta afectar a otro o escalar a admin de sistema.
-     - **Checklist** (aplica las secciones que correspondan al cambio):
-       - *Base de datos (tablas, RLS, migraciones)*: toda tabla nueva con RLS habilitado; INSERT/UPDATE
-         con `WITH CHECK` que impida mover filas a otro tenant o cambiar columnas de privilegio (rol,
-         estado, tenant, dueño, montos, saldos, estado de pago); nada de `USING (true)` sobre datos
-         sensibles; sin GRANT a anon salvo necesidad justificada; columnas nuevas de tablas con grants
-         por columna incluidas donde corresponda.
-       - *Funciones `SECURITY DEFINER` / RPCs*: `search_path` fijo; autorización explícita dentro de la
-         función contra el JWT (`auth.uid()`), nunca confiar en `p_user_id`/`p_community_id` del cliente;
-         `REVOKE EXECUTE` de PUBLIC/anon y `GRANT` explícito solo a quien la usa; sin SQL dinámico con
-         valores concatenados (usar `format('%I', …)`/`USING`).
-       - *Endpoints / Edge Functions / backend*: autenticación (verify_jwt o validación propia) y
-         autorización sobre el recurso pedido (sin IDOR: si usa service role, verificar antes que el
-         llamante tenga permiso sobre ese tenant/registro); webhooks con firma verificada; secretos
-         comparados en tiempo constante; rate limit en endpoints públicos o que envían correos/SMS;
-         sin open redirect ni SSRF con URLs del request; datos del usuario escapados en HTML de correos;
-         errores sin detalles internos; respuestas que no permitan enumerar usuarios.
-       - *Frontend / apps*: sin `innerHTML`/`bypassSecurityTrust*` con datos del usuario; ningún secreto
-         ni service role en el cliente; los guards de UI no son la autorización: confirma que el backend
-         (RLS/endpoint) también rechaza la acción; tokens fuera de URLs persistentes y de logs.
-       - *Autorización por identidad*: nunca autorizar por dominio de correo, por `user_metadata`
-         (lo controla el usuario) ni por campos editables por el propio usuario.
-       - *Secretos, dependencias y CI*: no commitear secretos ni imprimirlos en logs; dependencias
-         nuevas sin vulnerabilidades altas/críticas conocidas; workflows sin inyección de
-         `${{ github.event.* }}` en `run:`.
-       - *Despliegue*: si se creó una función/endpoint nuevo, confirma que queda en la lista de despliegue
-         y con la configuración de JWT correcta (una función que no se despliega con el código nuevo deja
-         activa la versión vulnerable).
+     - **Checklist**: `.ia/shared/fixes/security-checklist.md`, con una sección por superficie (`db`,
+       `rpc`, `backend`, `frontend`, `identidad`, `ci`, `despliegue`). Lee solo las secciones de las
+       superficies que tocó el fix (ubícalas con `grep -n '^## '` y léelas por rango); `identidad` y
+       `despliegue` aplican siempre que haya autorización o una función/endpoint nuevo.
      - **Verificación**: por cada superficie sensible nueva (política, RPC, endpoint) agrega al menos una
        prueba negativa que demuestre que el ataque falla (p. ej. usuario de otra comunidad recibe 0 filas
        o 42501/403) y ejecútala junto con las demás pruebas.
-     - **Qué hacer con los hallazgos**:
-       - Dentro de `scope.affected_paths`: corrígelo en este mismo fix, con su prueba negativa.
-       - Fuera del alcance permitido: NO lo modifiques. Crea un fix derivado con `/generate-fix` (título
-         `"Seguridad: <hallazgo> (detectado en <FX-ID>)"`, `context.related_fixes` con el fix actual) y
-         menciónalo en el informe.
-       - Severidad Crítica o Alta sin poder corregirse dentro del alcance: detente y pide decisión al
-         desarrollador antes de marcar el fix como `implemented` (bajo apply-implementation, devuelve
-         `resultado: necesita_decision`).
-       - Hallazgos preexistentes no introducidos por este fix: regístralos igual y crea un fix derivado
-         para cualquier severidad (criterio seguridad primero), sin bloquear el fix salvo que sean
-         Críticos.
+     - **Qué hacer con los hallazgos** (cada fix derivado cuesta un subagente completo, así que solo los
+       graves van solos):
+       - Dentro de `scope.affected_paths`: corrígelo en este mismo fix, con su prueba negativa
+         (`status: corregido`).
+       - Introducido por este fix, Crítico o Alto, sin poder corregirse dentro del alcance: detente y
+         pide decisión al desarrollador antes de marcar el fix como `implemented` (bajo
+         apply-implementation, devuelve `resultado: necesita_decision`).
+       - Fuera del alcance o preexistente, **Crítico o Alto**: crea un fix derivado propio con
+         `/generate-fix` (título `"Seguridad: <hallazgo> (detectado en <FX-ID>)"`,
+         `context.related_fixes` con el fix actual; `status: fix_derivado`). No bloquea el fix salvo que
+         sea Crítico.
+       - Fuera del alcance o preexistente, **Medio o Bajo**: no abras un fix por hallazgo.
+         - Si el fix pertenece a una implementación (`context.implementation` con valor), agrégalo al
+           backlog `.ia/results/implementations/<implementación>/security-backlog.md` (créalo si no
+           existe; está permitido modificarlo aunque no esté en `affected_paths`). Una línea por hallazgo:
+           `- [pendiente] <Media|Baja> · <scope> · <ruta:línea> — <qué y cómo se explotaría> (detectado en <FX-ID>)`.
+           Antes de agregarlo, busca con `grep` en el backlog y en los fixes `pending/` que no esté ya
+           registrado. `status: backlog`, `ref: security-backlog.md`. apply-implementation los corrige en
+           un fix consolidado al terminar los fixes del plan.
+         - Si no pertenece a una implementación, junta todos los Medios/Bajos de este fix en **un solo**
+           fix derivado (título `"Seguridad: <N> hallazgos menores (detectado en <FX-ID>)"`, un paso por
+           hallazgo; `status: fix_derivado`).
        - El estado `aceptado_por_desarrollador` solo se usa con una decisión explícita del desarrollador
          registrada en el informe; nunca lo asignes por iniciativa propia.
      - Registra el resultado en `implementation_record.security_review` (ver paso 6).
@@ -138,10 +145,10 @@ instructions: |
                - severity: "Crítica | Alta | Media | Baja"
                  description: "<qué y cómo se explotaría>"
                  introduced_by_fix: true | false
-                 status: "corregido | fix_derivado | aceptado_por_desarrollador"
-                 ref: "<archivo:línea o hash del fix derivado>"
+                 status: "corregido | fix_derivado | backlog | aceptado_por_desarrollador"
+                 ref: "<archivo:línea, hash del fix derivado o security-backlog.md>"
              negative_tests: ["<prueba que demuestra que el ataque falla>"]
-             summary: "<una línea: sin hallazgos / N corregidos / N derivados>"
+             summary: "<una línea: sin hallazgos / N corregidos / N derivados / N al backlog>"
            ```
      - Mueve el archivo YAML:
        - De: `.ia/results/fixes/<proyecto>/pending/<nombre_archivo>.yaml`
@@ -173,5 +180,5 @@ instructions: |
   8. **Respuesta final**:
      - Presenta un informe de finalización detallado al desarrollador.
      - Indica los archivos modificados, los comandos ejecutados exitosamente, y la nueva ubicación del archivo de fix.
-     - Incluye una sección **Seguridad** con el resumen del paso 5.1: superficies revisadas, hallazgos con su severidad y estado, pruebas negativas agregadas y fixes derivados de seguridad creados.
+     - Incluye una sección **Seguridad** con el resumen del paso 5.1: superficies revisadas, hallazgos con su severidad y estado, pruebas negativas agregadas, fixes derivados de seguridad creados y hallazgos enviados al backlog.
      - Si se generó un nuevo fix de alineación de documentación funcional, menciónalo explícitamente en el informe.

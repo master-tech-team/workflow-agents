@@ -37,6 +37,8 @@ implementations:
     L: 3
     XL: 5
   subagent_model: null          # modelo para el subagente de cada fix (null = el de la sesión)
+  subagent_model_by_size: {}    # modelo por talla, ej. {S: "sonnet", M: "sonnet"}; sin entrada usa subagent_model
+  subagent_max_tool_calls: 60   # tope de llamadas a herramientas por fix; al alcanzarlo el subagente pide dividir el fix
   release:
     # ci      → el despliegue lo hace el pipeline al recibir production_branch
     # command → se ejecutan los comandos de despliegue de los scopes tocados
